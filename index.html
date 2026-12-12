@@ -1,3 +1,55 @@
-<html>
-  <body>DSP Operator</body>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#13161b">
+  <title>DSP Operator</title>
+  <link rel="stylesheet" href="./style.css?v=8">
+  <script>
+    // Local static servers can cache imports independently across a reload.
+    // Give the whole module graph one revision without a build step.
+    const revision = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) ? Date.now() : '17'
+    const imports = {}
+    for (const name of [
+      'app','bank','crossover','device-setup','devices','drivers',
+      'drivers/fusion-hid','drivers/fusion-settings','drivers/fusion','dsp','exchange',
+      'files','limiter','module-dialogs','modules','monitor','panels','plot',
+      'profiles/fusion','project','routing','settings','storage','sync-panel','sync','ui',
+      'time-plot','webhid',
+    ]) {
+      const path = './src/' + name + '.mjs'
+      imports[path] = path + '?v=' + revision
+    }
+    const map = document.createElement('script')
+    map.type = 'importmap'
+    map.textContent = JSON.stringify({imports})
+    document.head.append(map)
+  </script>
+  <script type="module">import './src/app.mjs'</script>
+</head>
+<body>
+  <header id="bar"></header>
+  <nav id="route" aria-label="Signal path"></nav>
+  <main>
+    <section class="panel graph" aria-label="Response">
+      <div id="graph-tools"></div>
+      <div id="plot">
+        <canvas></canvas>
+        <div id="empty-plot" hidden>Enter a frequency to see the acoustic targets. Leave it blank for manual EQ.</div>
+        <div id="cursor" hidden></div>
+        <div id="readout" hidden></div>
+      </div>
+      <div id="plot-footer"></div>
+    </section>
+    <section class="panel" id="inspector" aria-label="Processing controls"></section>
+  </main>
+  <section id="monitor" aria-label="Connected modules" hidden></section>
+  <footer id="dock" hidden></footer>
+  <div id="types" role="listbox" aria-label="Filter type" hidden></div>
+  <input type="file" id="project-file" accept=".json,.dspop" hidden>
+  <dialog id="dialog" aria-labelledby="modal-title"></dialog>
+  <div role="status" id="toast" hidden></div>
+  <noscript>Enable JavaScript to use the project editor.</noscript>
+</body>
 </html>
