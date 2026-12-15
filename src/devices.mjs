@@ -259,10 +259,14 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     if (candidate) return
     const hid=driverFor(snapshot().mod.profile).hid
     const link=new HidSession(hid,kind=>{
+      if (kind==='opening' && link===candidate) {
+        const form=modal('Connect '+hid.name,'<p>Reading identity, configuration and status…</p>',()=>false,'Connect',discard)
+        form.querySelector('.primary').hidden=true
+      }
       if (kind==='close' && link===candidate) {
         candidate=null
+        if (link.device) $('#dialog').close()
         if (link.error) notify(link.error,true)
-        $('#dialog').close()
       }
       changed(link.moduleId,link,kind)
     })
@@ -285,12 +289,14 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
         notify(mod.name+' · '+link.info.model+' connected · '+(hid.controlReason(link.state)||'System settings read'))
       }
     }
-    const result=link.connect(navigator.hid)
-    const form=modal('Connect '+hid.name,'<p>Reading identity, configuration and status…</p>',()=>false,'Connect',discard)
-    form.querySelector('.primary').hidden=true
-    if (!await result || candidate!==link) {
-      if (link===candidate) { discard(); $('#dialog').close() }
-      return
+    const connected=await link.connect(navigator.hid)
+    if (candidate!==link) return
+    if (!connected) {
+      discard()
+      const help=navigator.userAgentData?.platform==='Android'
+        ?'Search Android settings for “HID” and check Chrome’s access. Then check HID devices in Chrome site settings.'
+        :'Check HID access in site settings.'
+      return notify('No device selected. No picker? '+help,false,8000)
     }
     assignDevice(link,{editor,storage,mi:snapshot().mi,reset,attach,discard,online:m=>online(get(m))})
   }

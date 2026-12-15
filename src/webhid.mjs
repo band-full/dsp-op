@@ -15,7 +15,7 @@ export function checkInterface(device,{filter,reportId,reportBytes,checkProduct}
 
 export function hidSupport(env=globalThis) {
   if (!env.isSecureContext) return 'WebHID needs HTTPS or localhost. The project editor still works offline.'
-  if (!env.navigator?.hid?.requestDevice) return 'WebHID is unavailable. Use desktop Chrome or Edge, or edit offline.'
+  if (!env.navigator?.hid?.requestDevice) return 'WebHID is unavailable. Use desktop Chrome or Edge, or Chrome 158+ on Android 17 QPR1 or later. You can still edit offline.'
   return ''
 }
 
@@ -73,6 +73,7 @@ export class HidSession {
       device.addEventListener('inputreport',this.onInput)
       operation='open'
       this.opening=device.open()
+      this.changed('opening')
       await this.opening
       if (this.closed) return false
       this.#record(operation,'ok',start)
@@ -84,7 +85,7 @@ export class HidSession {
       if (this.closed || (operation==='choose' && e.name==='NotFoundError')) return false
       this.#record(operation,'failed',start)
       const message=operation==='open'?'Cannot open this device. Close other USB clients and reconnect.':
-        operation==='choose'?'WebHID access was blocked. Check the browser’s device permissions.':e.message
+        operation==='choose'?`WebHID request failed (${e.name}). ${e.message}`:e.message
       await this.close(message)
       return false
     } finally { this.busy=false }

@@ -208,9 +208,11 @@ test('unavailable API, cancelled or denied chooser and multiple selections',asyn
   assert.match(hidSupport({isSecureContext:true}),/desktop/)
   const d=new Board()
   for (const hid of [new HID(),{requestDevice:()=>Promise.reject(new DOMException('cancel','NotFoundError'))}]) {
-    const link=session(t)
+    const link=session(t),events=[]
+    link.changed=kind=>events.push(kind)
     assert.equal(await link.connect(hid),false)
     assert.ok(!link.error)
+    assert.deepEqual(events,[])
   }
   for (const hid of [new HID(d,d),{requestDevice:()=>Promise.reject(new DOMException('deny','SecurityError'))}]) {
     const link=session(t)
@@ -289,8 +291,8 @@ test('per-speaker binding is exclusive and independent through disconnect and re
 
 test('missed background status keeps the session and blocks writes until a fresh poll',async t=>{
   const d=new SystemBoard(),link=session(t,20),events=[]
-  link.changed=kind=>events.push(kind)
   assert.ok(await link.connect(new HID(d)))
+  link.changed=kind=>events.push(kind)
   const before=link.state.status,updated=link.updated
   d.respond=()=>{}
   for (let i=0;i<2;i++) {
@@ -401,10 +403,13 @@ test('closing a project invalidates a delayed choice',async t=>{
 
 test('a late open cannot close a new session or start a read after cancellation',async t=>{
   const d=new Board(),first=session(t),second=session(t)
-  const {promise,resolve}=Promise.withResolvers()
+  const {promise,resolve}=Promise.withResolvers(),events=[]
+  first.changed=kind=>events.push(kind)
   d.open=async()=>{ await promise; d.opened=true }
   const opening=first.connect(new HID(d))
+  assert.deepEqual(events,[])
   await Promise.resolve()
+  assert.deepEqual(events,['opening'])
   const closing=first.close()
   assert.equal(await second.connect(new HID(d)),false)
   assert.match(second.error,/already in use/)

@@ -45,10 +45,14 @@ edit. The receiving serial, measurements and physical device stay unchanged.
 
 ### Connect a FusionAmp
 
-1. Use desktop Chrome or Edge on localhost or HTTPS. Click **Connect** and
-   select one stock FusionAmp in the browser. The app reads the board and
-   selects a unique serial match in this project. The current preset and
-   signal path stay selected when available. No settings are sent.
+1. Use HTTPS or localhost in desktop Chrome or Edge, or Chrome 158+ on
+   Android 17 QPR1 or later. On Android, search Settings for **HID** and
+   allow Chrome to discover devices under **Human interface device access**.
+   Click **Connect** and select one stock FusionAmp. If the picker does
+   not appear, check **HID devices** in the browser's site settings.
+   The app reads the board and selects a unique serial match in this
+   project. The current preset and signal path stay selected when available.
+   No settings are sent.
 2. For an unknown serial, assign an available module, add a new module
    or create a project. A new module starts with flat EQ and the available
    system settings. If another browser project references this serial,

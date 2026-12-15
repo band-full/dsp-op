@@ -76,13 +76,13 @@ export const value=(data,key)=>data.get(key)?.trim()?Number(data.get(key)):NaN
 export const line=(label,text)=>`<div class="detail"><span>${label}</span><strong>${text}</strong></div>`
 
 let clearNotice
-export function notify(message, error=false) {
+export function notify(message, error=false, duration=error?6500:2600) {
   const box=$('#toast')
   box.className=error?'error':''
   box.textContent=message
   box.hidden=false
   clearTimeout(clearNotice)
-  clearNotice=setTimeout(()=>box.hidden=true,error?6500:2600)
+  clearNotice=setTimeout(()=>box.hidden=true,duration)
 }
 
 export function modal(title, body, submit, accept='Apply',cancel=()=>{}) {
