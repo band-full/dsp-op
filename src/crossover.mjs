@@ -127,7 +127,6 @@ export function splitDeviation(plan,profile) {
   return {hz,db,warning:Math.abs(db)>.5}
 }
 
-export function beforeCrossover(bank,channel) {
-  const out=bank.paths[channel]
+export function beforeCrossover(bank,channel,out=bank.paths[channel]) {
   return [bank.paths[0],{...out,filters:out.filters.filter(f=>!f.xo)}]
 }

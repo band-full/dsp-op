@@ -8,7 +8,7 @@ import { compile, transfer, designBank, limiter as limiterMath, editLimiter, mix
 import { limiter } from '../src/limiter.mjs'
 import { system, input as inputPanel } from '../src/settings.mjs'
 import { editSlot, setBiquads } from '../src/bank.mjs'
-import { position, adjustment, plotGrid } from '../src/plot.mjs'
+import { position, adjustment, plotGrid, smoothMagnitude } from '../src/plot.mjs'
 import { TimePlot } from '../src/time-plot.mjs'
 import { routeGain, activeCount, activeNames, outputOrder } from '../src/routing.mjs'
 import { storeProject, browserProjects, writeProject, rememberTab, restoredTab } from '../src/storage.mjs'
@@ -735,6 +735,25 @@ test('file writer saves the whole project, aborts on failure and reports a faile
   assert.equal(aborted,true)
 })
 
+
+test('octave smoothing treats the same dB ripple equally across octaves',()=>{
+  const ripple=hz=>[10**((3+6*Math.cos(12*Math.PI*Math.log2(hz/80)))/20),0]
+  const narrow=smoothMagnitude(ripple,12),wide=smoothMagnitude(ripple,6)
+  for (const hz of [80,1280,10240]) {
+    near(narrow(hz),6)
+    near(wide(hz),3)
+    near(magnitude(ripple(hz)),9)
+  }
+})
+
+test('smoothing renormalises at measured boundaries and stops at gaps',()=>{
+  const level=smoothMagnitude(hz=>hz<500 || hz>900?null:hz<630?[.5,0]:hz>650?[2,0]:null,3)
+  near(level(500),-6.0206)
+  near(level(620),-6.0206)
+  near(level(660),6.0206)
+  near(level(900),6.0206)
+  assert.equal(level(640),null)
+})
 
 test('the phase grid resolves a 48 ms delay even on a narrow phone screen',()=>{
   const grid=plotGrid(270,48)

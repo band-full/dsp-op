@@ -76,7 +76,7 @@ export function exchangeDialog(action,ctx,done) {
 
   let pending, revision=0
   const form=modal('Import',`<p>Destination · <strong>${esc(title)}</strong></p>
-    ${select('kind',ci?kinds:banks,'filters','Data type')}
+    ${select('kind',ctx.measure?{response:kinds.response,impulse:kinds.impulse}:ci?kinds:banks,ctx.measure?'response':'filters','Data type')}
     <label>Local file<input type="file" name="file" required></label>
     <div id="options"></div><div class="preview" hidden></div>`,async data=>{
     if (pending) {

@@ -134,6 +134,25 @@ export function frequencyResponse(banks, rate) {
 
 export const magnitude = ([x,y]) => 20 * Math.log10(Math.max(1e-12, Math.hypot(x,y)))
 export const phase = ([x,y]) => Math.atan2(y,x) * 360 / TAU
+
+// Half-height width in samples. Stop at data gaps and renormalise at each edge.
+export function hannAverage(radius) {
+  const weights=Float64Array.from({length:radius},(_,i)=>(1+Math.cos(Math.PI*i/radius))/2)
+  return (db,center)=>{
+    let total=db[center],weight=1
+    if (total==null) return null
+    for (const side of [-1,1]) {
+      for (let j=1;j<radius;j++) {
+        const value=db[center+side*j]
+        if (value==null) break
+        total+=weights[j]*value
+        weight+=weights[j]
+      }
+    }
+    return total/weight
+  }
+}
+
 export function scaledResponse(fn,k) {
   if (k===1) return fn
   const response=hz=>fn(hz)?.map(v=>v*k)??null

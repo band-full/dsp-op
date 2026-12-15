@@ -5,7 +5,7 @@
 | 1–3. Offline editor | FusionAmp 1.51 projects, filters, measurements and file exchange | Tune with real driver measurements and reopen the project on another computer. |
 | 4. WebHID | Serial matching, configuration reads and monitoring | Verify two physical boards and disconnection during transfer. |
 | 5. Device settings | Playback controls and system settings with readback | Verify browser writes on hardware. Implement common EQ, channel filters and delay transfer. |
-| 6. [Automatic correction](README.md#automatic-correction) | Planned | Verify manual tuning on hardware before fitting PEQ, FIR and combined corrections. |
+| 6. [Automatic correction](README.md#auto-eq) | Offline driver EQ and separate gain normalisation | Check real driver measurements and hardware. Add custom targets, alignment and crossover FIR. |
 
 ## 1. Build the project editor
 
@@ -163,21 +163,22 @@ including independent operation when only one is connected.
 - On the physical module, record a baseline, apply a known PEQ and delay,
   compare the measured change against the quantised prediction and restore
   the original settings. Verify persistence after a power cycle where claimed.
-  **This manual check must pass before starting automatic correction.**
 - Verify a linked change separately on both devices. Simulate loss of the
   second connection and demonstrate recovery without rewriting the first.
 
 ## 6. Fit a target curve
 
-Use the manual editor's quantised model to evaluate every proposal. Display
-the change in RMS magnitude error in dB over a fixed logarithmic frequency
-grid. Allow cancellation without losing edits.
+The offline [Auto EQ tests](tests/auto-eq.test.mjs) cover generated responses,
+fixed and linked sections, measurement baselines and gain normalisation.
+Check the quantised prediction against a new measurement after applying
+the corresponding settings on hardware.
 
 | Order | Work | Acceptance check |
 | --- | --- | --- |
-| 6a. PEQ | Fit an imported response within the available EQ sections, frequency, Q and gain limits. | Leave an on-target response unchanged. Reduce the error of a broad peak. Report a deep dip that cannot be corrected within the boost limit. |
-| 6b. FIR | Fit taps within the profile's rate, length, headroom and latency limits. | Compare the response of the exported taps with the prediction. Reject an incompatible rate or an overlong filter. |
-| 6c. Combined | Allocate correction between PEQ and FIR. Evaluate the complete cascade against the same target. | Show the residual and cost of each alternative. Preserve locked sections and links. Accept and undo the whole proposal in one step. |
+| 6a. PEQ | Fit driver response shape with peaks and shelves within the profile limits. | A constant level offset needs no filters. Reduce a broad peak with a superimposed narrow resonance. Flag dips beyond the boost limit. |
+| 6b. Normalisation | Match average passband levels to the target. | Adjust channel gain independently of EQ shape. |
+| 6c. Alignment | Align bands using measurements with shared timing. | Verify the complex sum through each split. |
+| 6d. Crossover FIR | Derive phase compensation from the crossover configuration. | Compare the summed response using exported taps with the prediction. Check rate, length, headroom and delay against the profile. |
 
 ## Parallel work on custom firmware
 

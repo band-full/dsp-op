@@ -2,8 +2,8 @@
 
 DSP Operator is a browser-based project and filter editor for audio DSP
 modules. It models **Hypex FusionAmp 1.51 on ADAU1450**, with one or more
-modules, one to three outputs per module, three presets, manual
-tuning and file exchange. The editor works offline. Optional
+modules, one to three outputs per module, three presets, manual tuning,
+[Auto EQ](#auto-eq) and file exchange. The editor works offline. Optional
 [WebHID](https://developer.chrome.com/docs/capabilities/hid) support shows
 the configuration and live status of a stock PIC18 FusionAmp. Stock 1.51
 also supports per-device playback controls and system settings.
@@ -282,6 +282,49 @@ high-pass to the natural BW2. The external sub is outside the module sum.
   add a measurement. Set its level offset and indicate whether it was
   measured through the current signal path. An acoustic sum requires
   phase, a common position and shared timing for all active outputs.
+- With a measurement selected in **EQ**, choose **Smoothing** below the
+  graph. The selected width is the half-height width of a Hann window in
+  octaves. The graph and cursor average dB on a logarithmic frequency grid
+  after calculating each measured or predicted curve, including the acoustic
+  sum. **Off** shows the original detail. Phase, impulse and step responses,
+  filter curves and exported data stay unchanged.
+
+### Auto EQ
+
+1. Select an output and show a driver measurement. **Auto EQ** uses that
+   measurement or prompts for a TXT/FRD response or measured WAV impulse.
+   If recorded through the current filters, select that option on import.
+2. Choose **Full** to include the fixed crossover and match its final
+   acoustic target. **Before** fits the driver to flat or to the remaining
+   BW2 slope. Without a configured split the target is flat.
+3. Set **From** and **To** to the usable measurement range. The highlighted
+   band also respects **Target floor** on the final response (default
+   −24 dB) in either view. Set the maximum number of new sections, Q,
+   boost and cut. Boost and cut limit the new correction across 20 Hz
+   to 20 kHz, including the combined effect of all proposed sections.
+4. Choose **Fit EQ**. Compare **Current** and **Proposed** with **Target**.
+   **Correction** shows only the new filters. The graph aligns each response
+   to the target by its median deviation in dB. Channel gain stays fixed.
+   Adjust Hz, dB or Q in the proposed rows to update the preview.
+5. **Apply EQ** fills free slots in this preset and output. **Undo** removes
+   the whole proposal. All existing sections, including bypassed and linked
+   filters, are held fixed on each run. **Stop** and **Cancel** discard the
+   proposal. No filter or gain changes are sent to USB.
+
+The [fitter](src/auto-eq.mjs) minimises mean absolute error in dB on a
+logarithmic grid, adding peaks and shelves and refitting the proposed
+sections together. It stops when the next section improves the mean by
+less than 0.001 dB. **Smoothing** starts at **Off** independently of the
+editor display. It applies to the complete residual during fitting.
+The error readouts use the raw measurement. The electrical peak includes
+common EQ, output gain and the full crossover at unity input.
+
+To match levels after applying filters, reopen **Auto EQ → Normalize**.
+Enter the desired reference in the same units as the measurement including
+its offset. For example, enter 85 for a target of 85 dB SPL with zero
+offset. **Apply gain** adjusts the output trim using the mean deviation
+in the selected portion of the final target's −3 dB passband. Linked
+gains follow. This is a separate undoable edit.
 
 ### Inspect impulse and step responses
 
@@ -454,19 +497,9 @@ targets. Hardware verification is tracked per operation and firmware version.
 
 ### Automatic correction
 
-After manual tuning has been verified on hardware, fit imported measurements
-to a target curve. Start with PEQ, then support FIR and finally a combination
-of both on capable profiles.
-
-- Create or load a target curve. Choose the correction band, allowed boost
-  and cut, available sections or taps, and which filters to keep fixed.
-  Respect the crossover, operating range of each driver, gain headroom and
-  latency budget. Leave deep cancellations uncorrected when the required
-  boost exceeds the limit.
-- Generate an editable proposal. Compare the original and predicted response
-  with the target on the same frequency grid. Show residual error, peak boost,
-  required attenuation, delay and resource use. Explain unmet constraints.
-  Accepting a proposal is one undoable edit and sends no USB commands.
+Evaluate [Auto EQ](#auto-eq) proposals with the same quantised path as
+manual edits. Verify predictions on measured drivers. Custom target
+files, automatic alignment and crossover phase compensation remain planned.
 
 ### Connection and state
 

@@ -1,7 +1,9 @@
-import { magnitude, phase, hasGain, isLR4, slots } from './dsp.mjs'
+import { magnitude, phase, hasGain, isLR4, slots, hannAverage } from './dsp.mjs'
 import { esc } from './ui.mjs'
 
 export const colors=['#b29aff','#44dfc5','#f8ae5b','#a793ff']
+export const smoothingOptions=selected=>[0,48,24,12,6,3,2,1].map(n=>
+  `<option value="${n}" ${n===selected?'selected':''}>${n?(n===1?'1':'1/'+n)+' oct':'Off'}</option>`).join('')
 const freq=[20,30,40,50,60,70,80,90,100,150,200,300,400,500,600,700,800,900,
   1000,1500,2000,3000,4000,5000,6000,7000,8000,9000,10000,15000,20000]
 const label=f=>f>=1000?f/1000+'k':String(f)
@@ -19,6 +21,33 @@ export function plotGrid(width,delayMs) {
     for (let j=1;j<=n;j++) hz.push(start+(end-start)*j/n)
   }
   return hz
+}
+
+// Average dB on a fixed log grid. The Hann window has half-height width
+// 1/divisions octave and extends past the plot edges where data is available.
+export function smoothMagnitude(response,divisions) {
+  const density=384, radius=density/divisions
+  // Wide windows need fewer output points. Keep the input resolution fixed.
+  const stride=Math.max(1,radius/16)
+  const count=Math.ceil(Math.log2(1000)*density/stride)+1
+  const average=hannAverage(radius)
+  const db=Array.from({length:count*stride+2*radius},(_,i)=>{
+    const z=response(20*2**((i-radius)/density))
+    return z && magnitude(z)
+  })
+  const levels=Array.from({length:count},(_,i)=>average(db,i*stride+radius))
+  return hz=>{
+    const pos=Math.log2(hz/20)*density/stride,i=Math.floor(pos)
+    const a=levels[i],b=levels[i+1]
+    return a==null || b==null ? a??b : a+(b-a)*(pos-i)
+  }
+}
+
+function reading(s,hz) {
+  const z=s.fn(hz)
+  if (!z) return null
+  const db=magnitude(z)
+  return {db:s.smoothed?.(hz)??db,angle:s.noPhase||db<-200?null:phase(z)}
 }
 
 // A handle represents its own settings, never the level of a path or nearby filter.
@@ -167,10 +196,10 @@ export class Plot {
     if (!f && (hz<20 || hz>20000 || py<0 || py>this.bottom)) return this.hide()
     const rows=this.series.flatMap(s=>{
       if (s.faint) return []
-      const z=s.fn(hz)
-      if (!z) return []
-      const angle=s.noPhase || magnitude(z)<-200?'—':phase(z).toFixed(1)+'°'
-      return [`<div><span style="color:${s.color}">${esc(s.name)}</span><b>${magnitude(z).toFixed(2)} dB</b><b>${angle}</b></div>`]
+      const point=reading(s,hz)
+      if (!point) return []
+      const angle=point.angle===null?'—':point.angle.toFixed(1)+'°'
+      return [`<div><span style="color:${s.color}">${esc(s.name)}</span><b>${point.db.toFixed(2)} dB</b><b>${angle}</b></div>`]
     })
     const gain=f&&hasGain(f.type)?` · ${Number(f.gain.toFixed(3))} dB`:''
     const q=f&&adjustable(f)?` · Q ${Number(f.q.toFixed(4))}`:''
@@ -185,9 +214,9 @@ export class Plot {
     box.style.top=clamp(py+12,0,this.canvas.clientHeight-box.offsetHeight)+'px'
   }
 
-  update(series,filters,selected,color,scale,profile,time) {
+  update(series,filters,selected,color,scale,profile,time,band) {
     if (this.time && this.time!==time) this.time.cancelGesture()
-    Object.assign(this,{series,filters:filters??[],editable:!!filters,selected,color,scale,profile,time})
+    Object.assign(this,{series,filters:filters??[],editable:!!filters,selected,color,scale,profile,time,band})
     this.hide()
     this.draw()
   }
@@ -212,7 +241,7 @@ export class Plot {
     const normal=plotGrid(w,0)
     const values=series.map(s=>{
       const grid=s.delay ? plotGrid(w,s.delay) : normal
-      return grid.map(hz=>[x(hz),s.fn(hz)])
+      return grid.map(hz=>[x(hz),reading(s,hz)])
     })
     const labels=w<340?[20,50,100,200,500,1000,2000,5000,20000]:
       w<550?[20,50,100,200,500,1000,2000,5000,10000,20000]:
@@ -243,12 +272,19 @@ export class Plot {
       ctx.beginPath()
       ctx.rect(left,t,w,height)
       ctx.clip()
+      if (this.band) {
+        const [from,to]=this.band.map(x)
+        ctx.fillStyle='#4be1c40a'
+        ctx.fillRect(from,t,to-from,height)
+        ctx.fillStyle='#4be1c46b'
+        for (const px of [from,to]) ctx.fillRect(px,t,1,height)
+      }
       series.forEach((s,j)=>{
         if (isPhase && s.noPhase) return
         const line=new Path2D()
         let prev=null,lastX
-        for (const [px,z] of values[j]) {
-          const v=!z?null:isPhase?(magnitude(z)<-200?null:phase(z)):magnitude(z)
+        for (const [px,point] of values[j]) {
+          const v=!point?null:isPhase?point.angle:point.db
           if (v!==null) {
             if (prev===null) line.moveTo(px,ordinate(v))
             else {

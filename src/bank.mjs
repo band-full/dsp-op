@@ -89,6 +89,7 @@ export function filterTable({preset,path,ci,mod,profile},selected,files) {
   return `
     <div class="heading">${icon('eq')}<h2>${esc(outputName(mod,ci))}</h2>
       <small id="capacity">${sections(path.filters)} / ${limit}</small><div class="spacer"></div>
+      ${ci?btn('auto-eq','','Auto EQ','subtle'):''}
       ${btn('import','import','Import','plain')}${btn('export','save','Export','plain')}
     </div>
     <div class="row labels"><div>#</div><div>On</div><div>Type</div><div>Hz</div><div>dB</div><div>Q</div><div></div></div>

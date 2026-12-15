@@ -2,7 +2,8 @@ import { types, slots, isLR4, sum, scaledResponse, design as designRow, sectionL
 import { defaultProfile, profileFor, driverFor } from './drivers.mjs'
 import { Editor, createProject, draft, validate, setValue, link, group, items, fields } from './project.mjs'
 import { measurement, hasPhase, parseBiquads, formatBiquad } from './exchange.mjs'
-import { Plot, colors } from './plot.mjs'
+import { Plot, colors, smoothMagnitude, smoothingOptions } from './plot.mjs'
+import { autoPanel } from './auto-panel.mjs'
 import { TimePlot, windows } from './time-plot.mjs'
 import { $, icon, esc, options, field, select, btn, tool, notify, modal } from './ui.mjs'
 import { devices } from './devices.mjs'
@@ -30,7 +31,7 @@ const names={frequency:'Frequency',gain:'Gain',q:'Q',enabled:'Enabled',trim:'Out
 
 let mi=0,ci=1,pi=0,selected=1,compare=-1,asset=null,page='eq'
 let hidden=new Set(['sum']),overlay='selected',design=false,signal='eq',beforeSplit=false
-let scale=18,crossoverScale=6
+let scale=18,crossoverScale=6,smoothing=0
 let responseView='frequency',preview=null,configPreview=null,lastWheel=null
 const snapshot=(p=editor.current)=>{
   const preset=p.presets[pi], mod=p.modules[mi], bank=preset.banks[mi], path=bank.paths[ci]
@@ -198,6 +199,7 @@ function draw(p=configPreview??editor.current,header=true) {
   const temporal=responseView!=='frequency'
   const all=crossover?crossoverLines(bands,mod):responses(p,guide,before)
   const lines=temporal?all.filter(s=>!s.noPhase):all
+  const measured=page==='eq' && !temporal && lines.some(s=>s.id==='predicted')
   const shown=lines.filter(s=>!s.faint && s.id!=='design')
   if (shown.length && shown.every(s=>hidden.has(s.id))) hidden.delete(shown[0].id)
   if (header) {
@@ -218,8 +220,12 @@ function draw(p=configPreview??editor.current,header=true) {
         ${crossover?'':btn('design','','<i></i>Design','secondary'+(design?' accent':''),`aria-pressed="${design}" title="Overlay unrounded response"`)}
         ${plotScale(temporal,selectedScale)}
       </div>`
-    const controls=temporal?`<select id="time-input" aria-label="Time graph input">
+    let controls=temporal?`<select id="time-input" aria-label="Time graph input">
       ${options({auto:'Auto',trackpad:'Trackpad',mouse:'Mouse'},time.input)}</select>`:''
+    if (measured) controls=`<label class="smoothing">Smoothing
+      <select id="smoothing" aria-label="Measurement smoothing" title="Smooth measured and predicted magnitudes only">
+        ${smoothingOptions(smoothing)}
+      </select></label>`
     $('#plot-footer').innerHTML=controls+(crossover
       ? crossoverFooter(bank.xo,profile,temporal)
       : `<span>${help}</span>
@@ -228,6 +234,9 @@ function draw(p=configPreview??editor.current,header=true) {
   $('#empty-plot').hidden=!crossover || !!lines.length
   const filters=before?path.filters.filter(f=>!f.xo):path.filters
   const visible=lines.filter(s=>!hidden.has(s.id))
+  if (measured && smoothing) {
+    for (const s of visible) if (s.recordings) s.smoothed=smoothMagnitude(s.fn,smoothing)
+  }
   if (temporal) time.update(visible,responseView,profile.rate,$('#time-span'))
   plot.update(visible,page==='eq'?filters:null,selected,pathColor(mod,ci),selectedScale,profile,temporal?time:null)
 }
@@ -525,6 +534,23 @@ function closeMenu() {
   $('.type[aria-expanded=true]')?.setAttribute('aria-expanded','false')
 }
 
+function openAutoEQ() {
+  const ctx=snapshot()
+  autoPanel(ctx,asset,plot,beforeSplit,(next,slot)=>{
+    if (next) {
+      if (editor.current!==ctx.p) {
+        render()
+        return notify('Project changed. Run Auto EQ again.',true)
+      }
+      editor.commitPreview(next)
+      selected=slot??selected
+      hidden.delete('predicted')
+      hidden.delete('target')
+    }
+    render()
+  })
+}
+
 function activate(action,b) {
   const {p,path,bank}=snapshot()
   const {id,key}=b.dataset,i=Number(b.dataset.i),n=Number(b.dataset.n)
@@ -610,21 +636,25 @@ function activate(action,b) {
       draw()
       break
     case 'delete-file': change(next=>next.assets.splice(i,1)); break
-    case 'import': case 'export':
-      exchangeDialog(action,{editor,mi,ci,pi,path,title:fileName()},a=>{
+    case 'auto-eq': case 'import': case 'export': {
+      const measure=action==='auto-eq'
+      if (measure && asset && asset.kind!=='fir') return openAutoEQ()
+      exchangeDialog(action,{editor,mi,ci,pi,path,title:fileName(),measure},a=>{
         if (a) { asset=a; hidden.delete('data'); hidden.delete('predicted') }
         render()
+        if (measure) openAutoEQ()
       })
       break
+    }
   }
 }
 
-const pending=()=>$('#config')?.dataset.dirty
+const pending=()=>$('#config,#auto-eq')?.dataset.dirty
 const previewActions=new Set(['legend','design','menu-project','menu-module','revert',
   'monitor','usb-disconnect','usb-refresh','usb-log','usb-apply','usb-preset','usb-reset'])
 function run(action,b) {
   if (pending() && !previewActions.has(action) && !(action==='live' && b.getAttribute('aria-pressed')==='true')) {
-    notify('Apply or reset the preview first.',true)
+    notify('Apply or discard the preview first.',true)
     return
   }
   activate(action,b)
@@ -687,6 +717,7 @@ document.addEventListener('change',e=>{
     for (const id of ['target','eqBefore','predicted']) hidden.delete(id)
   }
   else if (input.id==='response-view') responseView=input.value
+  else if (input.id==='smoothing') smoothing=+input.value
   else if (input.id==='time-input') {
     time.input=input.value
     time.cancelGesture()
@@ -723,6 +754,7 @@ document.addEventListener('keydown',e=>{
     return
   }
   if (e.key==='Escape') {
+    if ($('#auto-eq')) return render()
     for (const menu of $$('.dropdown')) menu.hidden=true
     $('[data-act=menu-module]').setAttribute('aria-expanded','false')
   }
