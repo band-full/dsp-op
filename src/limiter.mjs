@@ -44,7 +44,8 @@ export function limiter({mod,mi}) {
         ${table(raw)}
         <p>Threshold 0–${profile.maxThreshold}. Attack and release 0–${profile.maxCoefficient}. Only coefficients from ${profile.minTimeCoefficient} to ${profile.maxTimeCoefficient} convert to milliseconds.</p>
       </details>
-      <p>All presets share these settings. The lowest gain applies to every channel. Power and voltage are estimates.</p>`,
+      <p>All presets share these settings. The lowest gain applies to every channel. Power and voltage are estimates.
+        Amplifier and bridge changes require an explicit choice in Compare &amp; sync.</p>`,
     setup(form) {
       const t=form.elements
       const load=form.querySelector('#load-limiter')

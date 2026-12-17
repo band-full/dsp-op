@@ -1,10 +1,10 @@
-import { $, btn, esc, modal, options, notify } from './ui.mjs'
+import { $, btn, esc, modal, options, notify, tool, download } from './ui.mjs'
 import { check } from './project.mjs'
-import { syncPlan } from './sync.mjs'
+import { syncPlan, transferSelection } from './sync.mjs'
 import { driverFor, profileFor } from './drivers.mjs'
 import { display, names } from './device-setup.mjs'
 
-const groups={hardware:'Hardware · EEPROM',power:'Power & softclip',profile:'Module profile & limiter · to project only'}
+const groups={hardware:'Hardware · EEPROM',power:'Power & softclip',profile:'Module identity · to project only',limiter:'Limiter · EEPROM',playback:'Playback & routing'}
 const labels={...names,outputs:'Outputs',oem:'OEM module',native:'Module family',amp:'Amplifier',bridged:'Bridge (BTL)',
   limiter1:'CH1 limiter',limiter2:'CH2 limiter',limiter3:'CH3 limiter'}
 const inputName={startupCdb:'startup',outputs:'channels'}
@@ -47,51 +47,47 @@ export function markFields(mod,rows=[]) {
 }
 
 function comparisonRow(row,profile) {
-  const value=v=>esc(displayValue(profile,row.key,v))
+  const label=esc(row.label??labels[row.key])
+  const value=(v,text)=>esc(v===undefined?'Unspecified':text??(row.format?row.format(v):row.label?v:displayValue(profile,row.key,v)))
   const {key,kind,old,canRead,canWrite,local,remote}=row
   const choices={skip:'Skip',...(canRead?{read:'← To project'}:{}),...(canWrite?{write:'To device →'}:{})}
+  const action=canRead || canWrite
   return `<div class="sync-row ${kind}">
-    <div>${labels[key]}${canRead?`<small>${states[kind]}${kind==='conflict'?' · was '+value(old):''}</small>`:''}</div>
-    <span>${value(local)}</span><span>${value(remote)}</span>
-    ${canRead?`<label><select aria-label="${labels[key]}" name="${key}" title="${esc(row.blocked||'Choose direction')}">
+    <div>${label}${action?`<small>${states[kind]}${kind==='conflict' && !row.bank?' · was '+value(old):''}</small>`:''}</div>
+    <span title="${esc(local??'')}">${value(local,row.localText)}</span><span title="${esc(remote??'')}">${value(remote,row.remoteText)}</span>
+    ${action?`<label><select aria-label="${row.pi===undefined?'':'P'+(row.pi+1)+' '}${label}" name="${key}" title="${esc(row.blocked||'Choose direction')}">
       ${options(choices,'skip')}</select></label>`:'<small>'+states[kind]+'</small>'}
   </div>`
 }
 
-export function syncDialog(editor,i,link,render) {
+export function syncDialog(editor,i,link,render,fresh=false) {
   const project=editor.current,mod=project.modules[i],reference=mod.system.serial
   if (!link?.state) return
-  const {profile,hid,settings}=driverFor(mod.profile)
-  const {deviceValues}=settings
+  const {profile,hid}=driverFor(mod.profile)
   let base,rows,busy=false
   const form=modal('Compare & sync',`
     <div class="device-target">${esc(mod.name)} · ${esc(link.info.model)} · ${esc(link.state.serial||'No serial')}</div>
     <fieldset class="sync-fields">
       <div class="setup-flags">
         ${btn('read','','← To project','secondary')}
-        ${btn('write','','Power to device →','secondary')}
+        ${btn('write','','To device →','secondary')}
         ${btn('skip','','Skip all','secondary')}
-        <span class="spacer"></span>${btn('reread','reset','Read again','secondary')}
+        <span class="spacer"></span>${tool('backup','save','Download device settings and all read banks, including serial')}
+        ${btn('reread','reset','Read again','secondary')}
       </div>
       <div class="sync-grid"></div>
       <label class="choice matches"><input type="checkbox"><span></span></label>
-      <small>Bulk actions skip conflicts. Choose hardware writes individually. Only system settings are compared. EQ and DSP banks stay in the project.</small>
+      <small>Bulk actions skip conflicts. Choose hardware, limiter and playback level writes individually. Biquads are compared at device precision.</small>
     </fieldset>
     <div class="sync-status" role="status"></div>`,async()=>{
       if (busy || link.stale) return false
-      const choices=selection(),plan=syncPlan(project,i,base,choices)
+      const choices=selection()
       const sent=[]
       await run(async()=>{
         check(project===editor.current,'Project changed. Reopen the comparison.')
-        check(await link.refresh(true),'Device busy. Read again.')
-        const current=deviceValues(link.state),previous=deviceValues(base)
-        const keys=new Set([...settings.guardKeys,...Object.keys(choices).filter(k=>choices[k]!=='skip')])
-        for (const k of keys)
-          check(current[k]===previous[k],labels[k]+' changed on the device. Read again and review.')
-        if (plan.writeCount) await settings.write(link,plan,base,reference,sent)
+        const plan=await transferSelection(link,project,i,base,choices,sent)
         if (plan.imports.length) {
-          const values=deviceValues(link.state)
-          check(plan.imports.every(k=>values[k]===previous[k]),'Device changed. Project update cancelled.')
+          check(project===editor.current,'Project changed. Review before importing.')
           editor.commitPreview(plan.next)
           sent.push('Updated '+plan.imports.length+' project setting(s).')
           render()
@@ -114,7 +110,7 @@ export function syncDialog(editor,i,link,render) {
       const plan=syncPlan(project,i,base,choices)
       const n=plan.writeCount
       submit.disabled=!n && !plan.imports.length
-      status.textContent=submit.disabled?hid.controlReason(base,reference)||(rows.some(r=>r.canRead)?'Choose which settings to transfer.':'System settings match.'):
+      status.textContent=submit.disabled?hid.controlReason(base,reference)||(rows.some(r=>r.canRead || r.canWrite)?'Choose which settings to transfer.':'Settings match.'):
         [plan.imports.length+' to project · '+n+' to device',...plan.warnings].join('\n')
       submit.textContent=n?'Write & verify':'Apply to project'
     } catch (e) {
@@ -124,16 +120,23 @@ export function syncDialog(editor,i,link,render) {
   }
   function load() {
     base=structuredClone(link.state)
-    rows=link.compare(mod,base)
+    rows=link.compare(mod,base,project)
     const equal=rows.filter(r=>r.kind==='equal').length
     const toggle=form.querySelector('.matches')
-    toggle.hidden=!equal || equal===rows.length
-    toggle.querySelector('input').checked=equal===rows.length
+    toggle.hidden=!equal
+    toggle.querySelector('input').checked=false
     toggle.querySelector('span').textContent='Show matching settings ('+equal+')'
-    const group=(id,title)=>`<section><h3>${title}</h3>`+rows.filter(r=>r.group===id).map(row=>comparisonRow(row,profile)).join('')+'</section>'
+    const group=(id,title)=>{
+      const fields=rows.filter(r=>r.group===id)
+      if (!fields.length) return ''
+      const preset=/^p\d+$/.test(id)
+      const actions=preset?`<span>${btn('read','','← To project','subtle')}${btn('write','','To device →','subtle')}</span>`:''
+      return `<section data-group="${id}"><h3>${esc(title)}${actions}</h3>`+fields.map(row=>comparisonRow(row,profile)).join('')+'</section>'
+    }
     form.querySelector('.sync-grid').innerHTML=`
       <div class="sync-row labels"><span>Setting</span><span>Project</span><span>Device</span><span>Action</span></div>
-      ${Object.entries(groups).map(([id,title])=>group(id,title)).join('')}`
+      ${Object.entries(groups).map(([id,title])=>group(id,title)).join('')}
+      ${project.presets.map((pr,pi)=>group('p'+(pi+1),'P'+(pi+1)+' · '+pr.name)).join('')}`
     preview()
   }
   async function run(fn,sent=[]) {
@@ -157,17 +160,25 @@ export function syncDialog(editor,i,link,render) {
   form.onkeydown=e=>{
     if ((busy && e.key==='Escape') || (e.key==='Enter' && e.target.tagName!=='BUTTON')) e.preventDefault()
   }
-  for (const act of ['read','write','skip']) button(act).onclick=()=>{
-    for (const r of rows) if (r.canRead) {
-      form.elements[r.key].value=act==='skip' || r.kind==='conflict' ||
-        (act==='write' && (!r.canWrite || !r.bulkWrite))?'skip':act
+  fieldset.onclick=e=>{
+    const button=e.target.closest('button'),act=button?.dataset.act
+    if (!['read','write','skip'].includes(act)) return
+    const group=button.closest('section')?.dataset.group
+    for (const r of rows) if ((!group || r.group===group) && (r.canRead || r.canWrite)) {
+      const allow=act==='read'?r.canRead:act==='write' && r.canWrite && r.bulkWrite
+      form.elements[r.key].value=allow && r.kind!=='conflict'?act:'skip'
     }
     preview()
   }
-  button('reread').onclick=()=>run(async()=>{
+  const refresh=()=>run(async()=>{
+    await link.polling
     check(await link.refresh(true),'Device busy. Read again.')
     load()
   })
+  button('reread').onclick=refresh
+  button('backup').onclick=()=>download(mod.name+'-device.json',JSON.stringify(base,
+    (_,v)=>v instanceof Uint8Array?Array.from(v):v),'application/json')
   fieldset.oninput=preview
-  load()
+  if (fresh) load()
+  else void refresh()
 }

@@ -193,8 +193,8 @@ export function changeType(preset, id, type, profile) {
     delete f.coefficients
     Object.assign(f,{frequency:1000,gain:0,q:hasGain(type)?1:Math.SQRT1_2})
   }
-  if (hasGain(type) && !between(f.gain,...profile.gain)) f.gain=0
-  if (!isLR4(type) && !between(f.q,...profile.q)) f.q=Math.SQRT1_2
+  if (hasGain(type)) f.gain??=0
+  if (type!=='BQ' && !isLR4(type)) f.q??=Math.SQRT1_2
   f.type = type
   for (const key of ['frequency','gain','q']) {
     if (!fields(f).includes(key)) unlink(preset, [id], key)
@@ -221,6 +221,7 @@ export function validatePath(path, channel, count, profile) {
     check(typeof path.inverted === 'boolean', 'Invalid polarity.')
   } else {
     check(!('trim' in path || 'delay' in path || 'inverted' in path), 'Common EQ cannot contain output settings.')
+    check(path.bypass===undefined || typeof path.bypass==='boolean','Invalid Common EQ state.')
   }
   for (const [i,f] of path.filters.entries()) {
     const n = `Filter ${f.slot??i+1}`
@@ -234,8 +235,8 @@ export function validatePath(path, channel, count, profile) {
     }
     check(Number.isFinite(f.frequency) && f.frequency>=profile.minFrequency && f.frequency<profile.rate/2,
       `${n} frequency must be at least ${profile.minFrequency} Hz and below Nyquist.`)
-    if (hasGain(f.type)) check(between(f.gain,...profile.gain), `${n} gain must be between ${profile.gain[0]} and +${profile.gain[1]} dB.`)
-    if (!isLR4(f.type)) check(between(f.q,...profile.q), `${n} Q must be between ${profile.q[0]} and ${profile.q[1]}.`)
+    if (hasGain(f.type)) check(Number.isFinite(f.gain), `${n} needs a finite gain.`)
+    if (!isLR4(f.type)) check(Number.isFinite(f.q) && f.q>0, `${n} Q must be positive.`)
   }
   driverFor(profile.id).dsp.compile(path,limit)
 }

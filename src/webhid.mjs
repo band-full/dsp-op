@@ -20,6 +20,7 @@ export function hidSupport(env=globalThis) {
 }
 
 export class HidSession {
+  #pending
   #sendPending=false
   #skipPoll=false
 
@@ -53,7 +54,7 @@ export class HidSession {
     return {profile:this.protocol.id,reportBytes:this.protocol.reportBytes,events:this.log.slice()}
   }
 
-  async connect(hid,grantedDevice) {
+  async connect(hid,grantedDevice,{banks=false}={}) {
     if (this.closed || this.busy || this.device) throw new Error('Session already used.')
     this.busy=true
     const start=performance.now()
@@ -78,7 +79,7 @@ export class HidSession {
       if (this.closed) return false
       this.#record(operation,'ok',start)
       operation='snapshot'
-      if (!await this.#snapshot()) return false
+      if (!await this.#snapshot(banks)) return false
       this.#record(operation,'ok',start)
       return true
     } catch (e) {
@@ -102,10 +103,10 @@ export class HidSession {
     const opcode=this.protocol.opcode(p)
     if (opcode===this.protocol.statusOpcode) {
       // A late status report between polls cannot make a timed-out session fresh.
-      if (this.stale && !this.pending) return
+      if (this.stale && !this.#pending) return
       this.lastStatus=p
     }
-    if (opcode===this.pending?.reply && (!this.pending.accept || this.pending.accept(p))) this.pending.resolve(p)
+    if (opcode===this.#pending?.reply && (!this.#pending.accept || this.#pending.accept(p))) this.#pending.resolve(p)
     else if (opcode===this.protocol.statusOpcode && this.state && !this.stale) {
       // Unsolicited telemetry cannot satisfy a configuration or memory read.
       try { this.#status(p) } catch (e) { void this.close(e.message) }
@@ -119,8 +120,10 @@ export class HidSession {
     this.changed('status')
   }
 
-  async #snapshot() {
+  async #snapshot(banks=!!this.state?.banks) {
     const state=await this.protocol.snapshot(name=>this.#read(name),this.state)
+    if (banks && this.protocol.readBanks && !this.protocol.controlReason(state))
+      state.banks=await this.protocol.readBanks((name,request)=>this.#exchange(name,request),this.protocol.bankKeys(state))
     if (this.closed) return false
     // Telemetry may have arrived after the status query, during the remaining reads.
     state.status=this.protocol.parseStatus(this.lastStatus)
@@ -134,12 +137,12 @@ export class HidSession {
     return this.#exchange(name,this.protocol.request(name))
   }
 
-  async #exchange(name,{packet,reply,accept,readback}) {
-    if (this.closed || !this.device?.opened || this.pending) throw new Error('USB session unavailable.')
+  async #exchange(name,{packet,reply,accept}) {
+    if (this.closed || !this.device?.opened || this.#pending) throw new Error('USB session unavailable.')
     const start=performance.now()
     let timer,stage='send'
     try {
-      const answer=new Promise((resolve,reject)=>{ this.pending={reply,accept,resolve,reject} })
+      const answer=new Promise((resolve,reject)=>{ this.#pending={reply,accept,resolve,reject} })
       const timeout=new Promise((_,reject)=>{
         timer=setTimeout(()=>reject(new DOMException('Device timed out. Reconnect to read fresh data.','TimeoutError')),this.timeout)
       })
@@ -151,14 +154,14 @@ export class HidSession {
         .then(()=>{ stage='reply' })
         .finally(()=>{ this.#sendPending=false })
       const [,p]=await Promise.race([Promise.all([sent,answer]),timeout])
-      this.#record(name,accept?'matched':readback?'received':'ok',start)
+      this.#record(name,accept?'matched':'ok',start)
       return p
     } catch (e) {
       this.#record(name,e.name==='TimeoutError'?'timeout':'failed',start,stage)
       throw e
     } finally {
       clearTimeout(timer)
-      this.pending=null
+      this.#pending=null
     }
   }
 
@@ -172,12 +175,12 @@ export class HidSession {
     return this.refresh()
   }
 
-  async refresh(full=false) {
+  async refresh(full=false,banks) {
     if (this.closed || !this.state || this.busy || this.#sendPending) return false
     this.busy=true
     try {
       if (full) {
-        if (!await this.#snapshot()) return false
+        if (!await this.#snapshot(banks)) return false
         this.changed('snapshot')
       } else {
         await this.#read('status')
@@ -197,12 +200,13 @@ export class HidSession {
     } finally { this.busy=false }
   }
 
-  async #preflight() {
+  async #preflight(inspect) {
     try {
       const board=await this.protocol.verifyTarget(name=>this.#read(name),this.state)
       await this.#read('status')
       if (!this.closed) this.#status(this.lastStatus)
-      return board
+      const current=await inspect?.((name,request)=>this.#exchange(name,request))
+      return {board,current}
     } catch (e) {
       await this.close(e.message)
       throw e
@@ -217,20 +221,38 @@ export class HidSession {
     return this.#commit(this.protocol.configuration,changes,expected,reference)
   }
 
-  async #commit(prepare,changes,expected,reference) {
+  writeBanks(patch,expected,reference='') {
+    const keys=Object.keys(patch)
+    return this.#commit(this.protocol.writeBanks,patch,expected,reference,
+      exchange=>this.protocol.readBanks(exchange,keys))
+  }
+
+  #commit(prepare,changes,expected,reference,inspect) {
+    // Freeze the intent before any I/O. A new status replaces the old object.
+    const patch=structuredClone(changes),base=structuredClone(expected)
+    return this.#transfer(reference,inspect,target=>prepare(target,base,patch))
+  }
+
+  async #transfer(reference,inspect,prepare) {
     if (this.closed || !this.state) throw new Error('Reconnect to read the device first.')
     if (this.stale) throw new Error('Device status is stale. Wait for a fresh read before applying changes.')
     if (this.busy) throw new Error('USB busy. Wait for the current operation to finish.')
     const reason=this.protocol.controlReason(this.state,reference)
     if (reason) throw new Error(reason)
-    // Freeze the intent before any I/O. A new status replaces the old object.
-    const patch={...changes},base=structuredClone(expected)
     this.busy=true
     try {
-      const board=await this.#preflight()
+      const {board,current}=await this.#preflight(inspect)
       if (this.closed) throw new Error('Disconnected before applying changes.')
-      // Validation errors and remote edits leave a usable, up-to-date session.
-      const command=prepare({board,state:this.state,lastStatus:this.lastStatus},base,patch)
+      let command
+      try {
+        command=prepare({board,current,state:this.state,lastStatus:this.lastStatus})
+      } catch (e) {
+        // A preflight conflict is a new device snapshot, not a failed USB write.
+        this.state={...this.state,config:board.config}
+        if (current) this.state.banks={...this.state.banks,...current}
+        this.changed('snapshot')
+        throw e
+      }
       if (!command) return false
       await this.#writeAndVerify(command)
       return true
@@ -239,20 +261,22 @@ export class HidSession {
 
   async #writeAndVerify(command) {
     this.unverified=true
-    let start
+    const start=performance.now()
     try {
-      const echo=await this.#exchange(command.name,command)
-      start=performance.now()
-      const updated=await command.readback(name=>this.#read(name),echo,()=>this.lastStatus)
+      const exchange=(name,request=this.protocol.request(name))=>this.#exchange(name,request)
+      const updated=await command(exchange,()=>this.lastStatus)
       if (this.closed) throw new Error('Disconnected during verification.')
       this.unverified=false
       this.#record('verify','ok',start)
       if (updated) {
         this.state={...this.state,...updated}
+        if (updated.status) this.state.status=this.protocol.parseStatus(this.lastStatus)
+        if (updated.identity && this.state.banks && this.protocol.bankKeys(this.state).some(key=>!this.state.banks[key]))
+          this.state.banks=await this.protocol.readBanks(exchange,this.protocol.bankKeys(this.state))
         this.changed('snapshot')
       } else this.#status(this.lastStatus)
     } catch (e) {
-      if (start!==undefined && this.unverified) this.#record('verify','failed',start)
+      if (this.unverified) this.#record('verify','failed',start)
       await this.close(e.message)
       throw new Error(this.error)
     }
@@ -265,7 +289,7 @@ export class HidSession {
     this.error=error
     this.state=null
     this.#record('close',error?'failed':'ok',performance.now())
-    this.pending?.reject(new Error('Device disconnected.'))
+    this.#pending?.reject(new Error('Device disconnected.'))
     const device=this.device
     this.hid?.removeEventListener('disconnect',this.onDisconnect)
     device?.removeEventListener('inputreport',this.onInput)

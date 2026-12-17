@@ -47,13 +47,23 @@ export function setBiquads(ctx, number, rows) {
   }
 }
 
-export function formatted(n,key) {
+export function formatted(n,key,params) {
+  if (params?.[key]) {
+    const [min,max]=params[key]
+    if (n<min || n>max) return String(n)
+    const scale=10**params.digits
+    return (Math.round(n*scale)/scale).toFixed(params.digits)
+  }
   const digits=key==='frequency'?0:key==='delay'||key==='q'?2:1
-  return Number(n.toFixed(digits))===n?n.toFixed(digits):String(Number(n.toFixed(4)))
+  return Number(n.toFixed(digits))===n?n.toFixed(digits):String(Number(n.toFixed(4)) || n)
 }
 
-function numeric(preset,item,key,caption,extra='') {
-  const value=formatted(item[key],key)
+function numeric(preset,item,key,caption,extra='',params) {
+  const value=formatted(item[key],key,params)
+  if (params?.[key]) {
+    const [min,max]=params[key]
+    extra+=` min="${min}" max="${max}" title="${params.editor} · ${min} to ${max} · ${params.digits} decimal places"`
+  }
   const joined=group(preset,item.id,key).length>1
   return `<span class="number ${joined?'linked':''}">
     <input type="number" step="any" inputmode="decimal" aria-label="${esc(caption)}" value="${value}"
@@ -63,6 +73,7 @@ const typeLabel=f=>icon(f?.type??'unity',18)+'<span>'+(f?types[f.type]:'Unity')+
 
 export function filterTable({preset,path,ci,mod,profile},selected,files) {
   const limit=sectionLimit(profile,ci),layout=slots(path.filters,limit)
+  const params=ci?null:profile.commonParams
   const rows=layout.map((f,i)=>{
     const number=i+1,part=f && layout[i-1]===f
     const chosen=selected===number
@@ -70,7 +81,7 @@ export function filterTable({preset,path,ci,mod,profile},selected,files) {
     const tag=`data-n="${number}"`
     const info=f??blank(number,limit)
     const fixed=f?.xo || part
-    const control=(key,label)=>numeric(preset,info,key,title+label,tag)
+    const control=(key,label)=>numeric(preset,info,key,title+label,tag,params)
     const lock=f?.xo?'Edit in Crossover':'Paired with section '+i
     return `<div class="row band ${f?f.enabled?'':'bypassed':'unity'} ${chosen?'selected':''}" data-row="${number}">
       ${btn('select','',number,'index',`${tag} aria-label="Select filter ${number}" aria-pressed="${chosen}"`)}
@@ -89,11 +100,14 @@ export function filterTable({preset,path,ci,mod,profile},selected,files) {
   return `
     <div class="heading">${icon('eq')}<h2>${esc(outputName(mod,ci))}</h2>
       <small id="capacity">${sections(path.filters)} / ${limit}</small><div class="spacer"></div>
-      ${ci?btn('auto-eq','','Auto EQ','subtle'):''}
+      ${ci?btn('auto-eq','','Auto EQ','subtle'):btn('eq-toggle','',path.bypass?'Bypassed':'Enabled',path.bypass?'warning':'accent',
+        `aria-pressed="${!path.bypass}" title="Toggle Common EQ for this preset. This view always shows its filters."`)}
       ${btn('import','import','Import','plain')}${btn('export','save','Export','plain')}
     </div>
     <div class="row labels"><div>#</div><div>On</div><div>Type</div><div>Hz</div><div>dB</div><div>Q</div><div></div></div>
     <div class="bank">${rows}</div>
+    ${params?`<small class="warning eq-range" role="status">Outside the ${params.editor} range · Q ${params.q.join(' to ')} · Gain ${params.gain.join(' to ')} dB.
+      Only the EEPROM editor values will be limited. DSP coefficients use the project values.</small>`:''}
     ${files?'<div id="files">'+files+'</div>':''}`
 }
 
@@ -114,7 +128,7 @@ export function syncTable({path,ci,profile},selected,keep) {
       row.querySelector('[data-act=filter-link]').disabled=false
     }
     for (const el of row.querySelectorAll('input')) {
-      if (el!==keep) el.value=formatted((f??blank(n,limit))[el.dataset.key],el.dataset.key)
+      if (el!==keep) el.value=formatted((f??blank(n,limit))[el.dataset.key],el.dataset.key,ci?null:profile.commonParams)
     }
   }
 }

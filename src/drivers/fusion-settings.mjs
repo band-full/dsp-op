@@ -1,22 +1,23 @@
 import { controlReason, controlProblem, powerValues, hardwareProblem, outputPatch, muteChannels, deviceLimiter, toCdb, validVolume } from './fusion-hid.mjs'
-import { limiter, validLimiter } from './fusion.mjs'
+import { limiter, validLimiterBank } from './fusion.mjs'
+import { bankPatch, presetFields } from './fusion-banks.mjs'
+export { importPreset } from './fusion-banks.mjs'
 import fusion from '../profiles/fusion.mjs'
 
 const {hardwareKeys:hardware,powerKeys}=fusion
-export const liveKeys=powerKeys.filter(key=>key!=='softclip')
+const liveKeys=powerKeys.filter(key=>key!=='softclip')
 export const guardKeys=['outputs']
 const banks=fusion.outputs.map(n=>'limiter'+n)
 const channelNumbers=s=>fusion.layouts[s.native][s.channels]
-const importsOnly=['native','amp','bridged',...banks]
-const fields=[...hardware,...powerKeys,...importsOnly]
+const fields=[...hardware,...powerKeys,'native','amp','bridged',...banks]
 
 // A bank is imported as a unit. Compare its actual words, not rounded UI values.
 // The compact key also works with the per-field baseline and fresh-read checks.
 function limiterValues(model) {
   const {amp,bridged,limiters}=model
   const values={amp:amp && fusion.limiter.amps[amp]?amp:undefined,bridged}
-  if (validLimiter(model)) limiters.forEach((l,i)=>{
-    values[banks[i]]=JSON.stringify(limiter.comparison(l))
+  limiters.forEach((l,i)=>{
+    if (validLimiterBank(l)) values[banks[i]]=JSON.stringify(limiter.comparison(l))
   })
   return values
 }
@@ -52,24 +53,32 @@ function hardwarePatch(state,key,v) {
   return {[key]:v}
 }
 
-export function fieldsFor(mod,state) {
+export function fieldsFor(mod,state,project,i) {
   const local=projectValues(mod.system),remote=deviceValues(state)
   const reason=controlReason(state,mod.system.serial)
   // A layout import already sets the family. Offer a separate correction
   // only when the physical channels already agree.
-  return fields.filter(k=>k!=='native' || local.outputs===remote.outputs && remote.native!==undefined).map(key=>{
+  const rows=fields.filter(k=>k!=='native' || local.outputs===remote.outputs && remote.native!==undefined).map(key=>{
     const a=local[key],b=remote[key]
-    const group=importsOnly.includes(key)?'profile':hardware.includes(key)?'hardware':'power'
+    const group=key==='native'?'profile':hardware.includes(key) || key==='amp'?'hardware':
+      banks.includes(key) || key==='bridged'?'limiter':'power'
     const available=!reason && b!==undefined && (key!=='standbyMode' || fusion.standbyModes[b]!==undefined) &&
       (key!=='standby' || b>0) && (key!=='startupCdb' || b===null || validVolume(b))
-    const row={key,group,local:a,remote:b,available,bulkWrite:group==='power'}
+    const row={key,group,local:a,remote:b,available,bulkWrite:group==='power',live:liveKeys.includes(key),
+      review:key==='amp' || key==='bridged'}
     if (!available) return {...row,blocked:reason || 'Unknown device value'}
     if (a===b) return row
     if (group==='profile') row.blocked='Import to the project only'
     else if (a===undefined) row.blocked='Set a project value first'
-    else if (group==='power') {
+    else if (group==='power' || key==='bridged') {
       row.patch={[key]:a}
       row.blocked=controlProblem(state,state.status,row.patch)
+    } else if (group==='limiter') {
+      const l=mod.system.limiters[banks.indexOf(key)]
+      row.patch={[key]:l}
+      if (l.watts===undefined) row.local=JSON.stringify(limiter.comparison({...l,watts:state.config.outputs[banks.indexOf(key)].watts}))
+      row.blocked=local.amp!==remote.amp || local.bridged!==remote.bridged?
+        'Import the device amplifier and bridge mode first.':hardwareProblem(state,state,row.patch)
     } else {
       row.patch=hardwarePatch(state,key,a)
       row.blocked=row.patch?hardwareProblem(state,state,row.patch):
@@ -77,6 +86,8 @@ export function fieldsFor(mod,state) {
     }
     return row
   })
+  if (project && state.banks && !reason) rows.push(...presetFields(project,i,state))
+  return rows
 }
 
 export function projectPatch(s,state,key,value) {
@@ -113,25 +124,48 @@ export async function writeSettings(link,section,patch,base,serial) {
   if (section==='hardware') {
     if (await link.configure(patch,base,serial)) return 'Hardware readback matched. DSP activation is unverified.'
   } else if (section==='power') {
-    if (await link.apply(patch,base.status,serial)) return 'Power readback matched in controller RAM. Storage is unverified.'
+    if (await link.apply(patch,base.status,serial)) return 'Control settings verified in controller RAM.'
   } else throw new Error('Unknown device settings.')
   return 'No changes to send.'
 }
 
-export function plan(imports,writes) {
+export function plan(imports,writes,state) {
   const hardware={},power={},warnings=[]
-  for (const row of writes) Object.assign(row.group==='power'?power:hardware,row.patch)
+  const banks=bankPatch(writes.filter(r=>r.bank),state.banks)
+  for (const row of writes) if (!row.bank)
+    Object.assign(row.group==='power' || row.key==='bridged' || row.control?power:hardware,row.patch)
+  const mixer=(hardware.moduleCode??state.config.moduleCode)===fusion.oemCode && (hardware.stereo??state.config.stereo)
+  if (power.route===3 && !mixer) throw new Error('Enable OEM and StereoDSP before selecting User mixer.')
+  const rearm=!!state.banks && mixer && state.status.route===3 && power.route===undefined && !(state.config.oem && state.config.stereo)
+  if (rearm) {
+    warnings.push('Temporarily selects mono to re-enable the stored User mixer route.')
+    power.route=3
+  }
+  // The stereo gate does not load the six active weights. Command 67 does.
+  if (power.route===3) banks.mix??=state.banks.mix
+  if (Object.keys(banks).length) warnings.push('Writes EEPROM. The current preset will be reloaded if its filters or delay change.')
+  if ('volumeCdb' in power || 'mute' in power) warnings.push('Changes playback volume or mute immediately.')
   if (imports.includes('outputs')) warnings.push('Output layout changes affect all presets. Check splits and output labels.')
   if (Object.keys(hardware).length) warnings.push('Writes the full hardware block to EEPROM. Some changes take effect at DSP start-up.')
   if (hardware.fanEnabled===false) warnings.push('Check cooling before disabling the fan.')
+  if ('amp' in hardware || 'bridged' in power) warnings.push('Check the physical amplifier and bridge wiring. Device gain can change. Review the limiter before playback.')
   if (power.softclip===false) warnings.push('This disables soft clipping.')
-  if (Object.keys(power).length) warnings.push('Power settings may persist. Readback checks controller RAM.')
-  return {power,hardware,warnings}
+  if (Object.keys(power).length) warnings.push('Control readback checks controller RAM.')
+  return {power,hardware,banks,warnings,rearm}
 }
 
 export async function write(link,plan,base,serial,sent) {
-  for (const section of ['power','hardware']) {
+  if (plan.rearm) {
+    sent.push(await writeSettings(link,'power',{route:4},base,serial))
+    base={...base,status:{...base.status,route:4}}
+  }
+  const sections=plan.power.route===3?['hardware','banks','power']:['banks','power','hardware']
+  for (const section of sections) {
     const patch=plan[section]
-    if (Object.keys(patch).length) sent.push(await writeSettings(link,section,patch,base,serial))
+    if (!Object.keys(patch).length) continue
+    if (section==='banks') {
+      if (await link.writeBanks(patch,base.banks,serial))
+        sent.push('EEPROM verified.'+(link.state.reloadRequested?' Reload requested. DSP activation unverified.':''))
+    } else sent.push(await writeSettings(link,section,patch,base,serial))
   }
 }

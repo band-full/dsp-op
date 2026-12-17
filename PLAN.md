@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 1–3. Offline editor | FusionAmp 1.51 projects, filters, measurements and file exchange | Tune with real driver measurements and reopen the project on another computer. |
 | 4. WebHID | Serial matching, configuration reads and monitoring | Verify two physical boards and disconnection during transfer. |
-| 5. Device settings | Playback controls and system settings with readback | Verify browser writes on hardware. Implement common EQ, channel filters and delay transfer. |
+| 5. Device settings | Playback, two-way settings and preset sync, Apply and Live | Check browser writes, DSP activation and audio on hardware. |
 | 6. [Automatic correction](README.md#auto-eq) | Offline driver EQ and separate gain normalisation | Check real driver measurements and hardware. Add custom targets, alignment and crossover FIR. |
 
 ## 1. Build the project editor
@@ -132,18 +132,12 @@ and a separate `06 02` read must both agree. Unsolicited status uses the
 same opcode without a transaction ID. Verification covers the requested
 settings in RAM. The monitor reports actual input and applied level.
 
-The [comparison](src/sync.mjs) tracks the last matching value per field,
-module and serial. Project imports are undoable. Offline editing, external
-status updates, copies and undo never trigger writes. Live applies only
-explicitly edited power settings and pauses on a remote difference.
-
-The [system dialogs](src/device-setup.mjs) keep power options (`05`) and
-hardware (`66 01`) independent. Hardware commands carry only the defined
-fields at 10–11, 13–17 and 20–61. The formatter argument is ignored. A
-fresh `06 01` and `06 03` verify identity, channel count and the entire
-hardware block, including all nine raw limiter words. The package and
-serial must still match. No identification string, mixer bank or filter
-write is part of this operation.
+[Compare & sync](README.md#compare-apply-and-edit-live) tracks the last
+matching value per module, serial and field. Apply and Live share its
+transfer plan. The [FusionAmp driver](src/drivers/fusion-banks.mjs)
+maps preset and channel rows to physical banks. Readback covers the
+controller settings, hardware block, mixer weights and changed EEPROM
+blocks. The active preset receives a reload request after verification.
 
 **Verification scope** — volume, standby delay and StereoDSP writes
 have independent readback on the FA503 via HIDAPI. [Protocol tests](tests/webhid.test.mjs)
@@ -151,10 +145,9 @@ cover field masks, conflicts and failed verification. Browser writes,
 module type, CH3, fan, input, preset, mute, audio output and persistence
 across a power cycle still require hardware checks.
 
-For common EQ and channel banks, work on one selected preset.
-Compare project and device, back up readable data, preview
-changes, write, read back and request activation. Repeat with two modules,
-including independent operation when only one is connected.
+Verify Common EQ, channel filters, delay, mixer and limiter on hardware.
+Check the device snapshot against an independent read. Repeat with two
+modules, including operation with only one connected.
 
 **Acceptance checks**
 

@@ -536,20 +536,35 @@ test('selector, gain and Q gestures use the section alone',()=>{
   assert.deepEqual(position(f),[90,3])
   assert.deepEqual(position(newFilter('HP',100,9)),[100,0])
   const drag={f,x0:100,y0:100}
-  assert.deepEqual(adjustment(drag,100,80,900,360,54,profile),{frequency:90,gain:6})
-  assert.deepEqual(adjustment({...drag,wing:1},200,100,900,360,54,profile),{q:.5})
-  assert.deepEqual(adjustment({...drag,f:{...f,xo:'split0'}},200,80,900,360,54,profile),{})
+  assert.deepEqual(adjustment(drag,100,80,900,360,54),{frequency:90,gain:6})
+  assert.deepEqual(adjustment({...drag,wing:1},200,100,900,360,54),{q:.5})
+  assert.deepEqual(adjustment({...drag,f:{...f,xo:'split0'}},200,80,900,360,54),{})
 })
 
 test('dragging a filter preserves fractional parameters and the untouched axis',()=>{
   const f=newFilter('PK',20.125,1.23456,Math.SQRT1_2)
   const drag={f,x0:100,y0:100}
-  assert.deepEqual(adjustment(drag,100,99,900,360,54,profile),{frequency:f.frequency,gain:f.gain+.15})
-  const moved=adjustment(drag,101,100,900,360,54,profile)
+  assert.deepEqual(adjustment(drag,100,99,900,360,54),{frequency:f.frequency,gain:f.gain+.15})
+  const moved=adjustment(drag,101,100,900,360,54)
   assert.equal(moved.gain,f.gain)
   assert.ok(moved.frequency>f.frequency && moved.frequency<f.frequency+1)
-  const wing=adjustment({...drag,wing:1},101,100,900,360,54,profile)
+  const wing=adjustment({...drag,wing:1},101,100,900,360,54)
   assert.ok(wing.q<f.q && wing.q>0)
+})
+
+test('manual channel and Common EQ edits preserve gain and Q outside the editor record range',()=>{
+  const p=blank()
+  for (const ci of [0,1]) {
+    const c=ctx(p,ci)
+    const f=editSlot(c,1,'gain',-36)
+    editSlot(c,1,'q',60)
+    editSlot(c,1,'type','LS')
+    const drag={f,x0:100,y0:100}
+    assert.equal(adjustment(drag,100,110,900,360,54).gain,-37.5)
+    assert.equal(adjustment({...drag,wing:1},0,100,900,360,54).q,120)
+  }
+  const paths=bank(readProject(JSON.stringify(p))).paths
+  for (const {filters:[f]} of paths.slice(0,2)) assert.deepEqual([f.gain,f.q],[-36,60])
 })
 
 test('limiter edits and project reload preserve full precision independent of the device words',()=>{

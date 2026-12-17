@@ -101,12 +101,12 @@ export function input({mod,bank,pi,mi,profile}) {
   const {mixWord}=driverFor(mod.profile).dsp
   const analog=input=>profile.analogInputs.includes(input)
   const mixer=mixerEnabled(profile,mod.system)
-  const routes=profile.sources.filter(route=>route!=='Analog' && (mixer || route!=='User mixer'))
+  const routes=profile.digitalRoutes.filter(route=>mixer || route!=='User mixer')
   return {
     title:'Input & mixer',glyph:'sliders',
     body:`
-      <div class="columns">${select('input',profile.inputs,bank.input,'Input')}
-      ${select('source',routes,bank.source,'Digital route')}</div>
+      <div class="columns">${select('input',Object.fromEntries(profile.inputs.map(v=>[v,v==='Digital'?'Auto':v])),bank.input,'Input · P'+(pi+1))}
+      ${select('source',routes,bank.source,'Digital route · all presets')}</div>
       <div id="mix">
         <h3>Output weights · preset ${pi+1}</h3>
         ${activeNames(mod).map((out,i)=>`<div class="mix-row"><strong>${esc(out)}</strong>
@@ -126,14 +126,13 @@ export function input({mod,bank,pi,mi,profile}) {
     setup(form) {
       const t=form.elements
       const update=()=>{
-        t.source.disabled=analog(t.input.value)
-        $('#mix').hidden=t.source.disabled || t.source.value!=='User mixer'
+        $('#mix').hidden=t.source.value!=='User mixer'
         for (const [i,row] of form.querySelectorAll('.mix-row').entries()) {
           const vals=['l','r'].map(k=>t[k+i].valueAsNumber)
           row.querySelector('small').textContent=vals.every(v=>Number.isFinite(v) && Math.abs(v)<=1)
             ?'Device L / R · '+vals.map(mixWord).join(' / '):'Use −1 to +1'
         }
-        $('#input-note').textContent=(t.source.disabled?'Analog uses the mono path. ':'')+
+        $('#input-note').textContent=(analog(t.input.value)?'Analog uses the mono path. ':'')+
           'Select a test signal below the graph to include routing and master level.'
       }
       form.addEventListener('input',update)
@@ -142,7 +141,7 @@ export function input({mod,bank,pi,mi,profile}) {
     apply(next,data) {
       const b=next.presets[pi].banks[mi]
       b.input=data.get('input')
-      b.source=analog(b.input)?'Analog':data.get('source')
+      for (const preset of next.presets) preset.banks[mi].source=data.get('source')
       if (b.source==='User mixer')
         for (let i=0;i<activeCount(mod);i++) b.mix[i]=[value(data,'l'+i),value(data,'r'+i)]
     },

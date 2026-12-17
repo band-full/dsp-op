@@ -15,12 +15,15 @@ const minReadback=coefficientValue(coefficientWord(minTimeCoefficient))
 const within=(n,l,h)=>Number.isFinite(n) && n>=l && n<=h
 
 export function validLimiter({amp,bridged,limiters}) {
-  const {amps,maxThreshold,maxCoefficient,load,loadScale,powerStep}=fusion.limiter
-  return Number.isInteger(amp) && !!amps[amp] && typeof bridged==='boolean' &&
-    Array.isArray(limiters) && limiters.length===fusion.outputs.length && limiters.every(l=>l &&
-      within(l.threshold,0,maxThreshold) && [l.attack,l.release].every(n=>within(n,0,maxCoefficient)) &&
-      within(l.ohms,...load) && Number.isInteger(l.ohms*loadScale) &&
-      (l.watts===undefined || within(l.watts,0,255*powerStep) && l.watts%powerStep===0))
+  return Number.isInteger(amp) && !!fusion.limiter.amps[amp] && typeof bridged==='boolean' &&
+    Array.isArray(limiters) && limiters.length===fusion.outputs.length && limiters.every(validLimiterBank)
+}
+
+export function validLimiterBank(l) {
+  const {maxThreshold,maxCoefficient,load,loadScale,powerStep}=fusion.limiter
+  return l && within(l.threshold,0,maxThreshold) && [l.attack,l.release].every(n=>within(n,0,maxCoefficient)) &&
+    within(l.ohms,...load) && Number.isInteger(l.ohms*loadScale) &&
+    (l.watts===undefined || within(l.watts,0,255*powerStep) && l.watts%powerStep===0)
 }
 
 export const limiter={
@@ -100,7 +103,8 @@ export function compile(path,limit) {
   return {rows, delay:samples(path.delay ?? 0) / fusion.rate}
 }
 
-export const transfer = (paths, bank = compile) => frequencyResponse(paths.map(path=>bank(path)), fusion.rate)
+export const transfer = (paths, bank = compile) => frequencyResponse(
+  paths.map(path=>bank(path.bypass && paths.length>1?{filters:[]}:path)), fusion.rate)
 
 // Emit complete, padded section coefficients for byte-level comparison.
 // A channel uses two LR4 rows even when the crossover is bypassed.
@@ -113,6 +117,38 @@ export function coefficientBytes(path, count) {
       data.setInt32(i * 20 + j * 4, word, true)
   }
   return new Uint8Array(data.buffer)
+}
+
+// Common EQ stores DSP words and a separate, less precise editor record.
+const defaultHz=[50,100,200,500,1000,2000,5000,10000,16000]
+export function commonEQBytes(path) {
+  const image=new Uint8Array(256), view=new DataView(image.buffer)
+  const coefficients=coefficientBytes(path,fusion.common)
+  image.set(coefficients)
+  const {digits,gain,q}=fusion.commonParams
+  const word=(v,[lo,hi])=>Math.round(Math.max(lo,Math.min(hi,v))*10**digits)
+  for (const [i,f] of slots(path.filters,fusion.common).entries()) {
+    // Empty slots use factory flat settings. Raw biquads have no editable equivalent.
+    const filter=f?.type==='BQ'?null:f
+    const at=coefficients.length+8*i
+    const type={PK:0,LS:1,HS:2}[filter?.type??'PK']
+    const hz=Math.round((filter?.frequency??defaultHz[i])*100)
+    image.set([type | ((!f || filter?.enabled)?128:0),hz,hz>>>8,hz>>>16],at)
+    view.setInt16(at+4,word(filter?.q??Math.SQRT1_2,q),true)
+    view.setInt16(at+6,word(filter?.gain??0,gain),true)
+  }
+  image.fill(0xff,252,254)
+  view.setUint16(254,eqCRC(image),true)
+  return image
+}
+
+export function eqCRC(image) {
+  let crc=0xffff
+  for (const byte of image.subarray(0,254)) {
+    crc^=byte<<8
+    for (let bit=0;bit<8;bit++) crc=((crc<<1) ^ (crc&0x8000?0x1021:0)) & 0xffff
+  }
+  return crc
 }
 
 // Edit exactly one representation. Values formatted for display never pass

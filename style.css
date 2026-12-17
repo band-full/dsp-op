@@ -209,6 +209,9 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none }
 .number input,.readonly,.none { font: 12px var(--mono); text-align: center }
 .number input { color: var(--ink); width: 100%; padding: 3px 1px; outline: 0; appearance: textfield }
 .number input::-webkit-inner-spin-button { appearance: none }
+.bank input:out-of-range { color: #ffbd85; box-shadow: inset 0 0 0 1px #cf884b; border-radius: 4px }
+.eq-range { display: none; padding: 6px 10px }
+.bank:has(input:out-of-range) + .eq-range { display: block }
 .none,.readonly { color: #a3adba }
 .bypassed>*:not(.switch,.index),.unity:not(.selected) .type,.unity:not(.selected) .type svg:first-child,.unity:not(.selected) input { color: #8693a4 }
 .unity:not(.selected) .number { background: #15191f; border-color: #252c35 }
@@ -242,8 +245,10 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none }
 #auto-eq .form-body { gap: 10px; padding-block: 10px }
 #auto-eq .detail small { flex: none }
 #auto-eq .detail strong { font-variant-numeric: tabular-nums }
-#fit-limits { margin: 0; padding: 0; border: 0; min-width: 0 }
+#auto-eq fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
 #fit-limits input { padding-inline: 6px }
+#fit-limits { flex-wrap: wrap }
+#fit-limits small { flex: 0 0 100% }
 #fit-rows:empty,#fit-note:empty,#fit-report:empty { display: none }
 #fit-rows>div { display: grid; align-items: center; grid-template-columns: 19px 51px 1.25fr 1fr 1fr; gap: 5px; min-height: 26px; font-size: 11px; text-align: center }
 #fit-rows .labels { text-transform: none }
@@ -312,7 +317,10 @@ dialog:has(.sync-fields) .body { overflow-y: auto; gap: 10px; padding-block: 14p
 .sync-row.conflict small { color: #ffa89e }
 .sync-row:has(option[value=read]:checked) { background: var(--selected) }
 .sync-row:has(option[value=write]:checked) { background: #403226 }
-.sync-grid h3 { margin-top: 10px; color: var(--teal); padding-left: 7px }
+.sync-grid h3 { margin-top: 10px; color: var(--teal); padding-left: 7px; display: flex; align-items: center; justify-content: space-between }
+.sync-grid h3 span { display: flex; flex: none }
+.sync-grid h3 button { font-size: 11px; height: 24px }
+.sync-row>div small { display: block }
 .sync-fields>small { line-height: 1.5 }
 @media(max-width:540px) {
   dialog:has(.sync-fields) .body { padding: 10px }

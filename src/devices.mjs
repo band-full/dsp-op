@@ -5,11 +5,11 @@ import { driverFor } from './drivers.mjs'
 import { deviceSetup, deviceSummary } from './device-setup.mjs'
 import * as monitor from './monitor.mjs'
 import { assignDevice } from './module-dialogs.mjs'
-import { comparisons, livePatch } from './sync.mjs'
+import { comparisons, pendingRows, changedKeys, transferSelection } from './sync.mjs'
 import { markFields, syncDialog } from './sync-panel.mjs'
 
 const online=m=>Boolean(m?.state)
-const mode=link=>link.live?(link.stale?'Paused':'Live'):'Offline'
+const mode=link=>link.live?'Live':'Offline'
 
 // Only resume the serials that were actually connected in the reloaded tab.
 // Match the serial from the device readback within the requested profile.
@@ -32,7 +32,7 @@ export async function resumeDevices(hid,project,refs,create) {
   for (const [i,link] of sessions.entries()) {
     if (!link?.state) continue
     const m=targets[i]
-    if (m && targets.indexOf(m)===targets.lastIndexOf(m)) ready.push([m,link])
+    if (m && targets.indexOf(m)===targets.lastIndexOf(m) && await link.refresh(true,true)) ready.push([m,link])
     else await link.close()
   }
   return ready
@@ -40,7 +40,7 @@ export async function resumeDevices(hid,project,refs,create) {
 
 export function devices({editor,storage,snapshot,reset,selectModule,render,route}) {
   const links=new Map(),lastLogs=new Map(),dock=$('#dock'),screen=$('#monitor')
-  let expanded=false,candidate,restoring
+  let expanded=false,candidate,restoring,preview
   const get=m=>links.get(m.id)
   const paired=()=>editor.current.modules.filter(m=>online(get(m)))
   const unverified=()=>[...links.values()].some(l=>l.unverified && !l.closed)
@@ -102,14 +102,28 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
 
   function update(m,link) {
     const {stale}=link,driver=driverFor(m.profile)
-    // Never record an agreement between an edit and an old USB snapshot.
-    const rows=stale?[]:link.compare(m,link.state)
-    const changes=rows.filter(r=>r.canRead)
+    const project=editor.current
+    const rows=stale?[]:link.compare(m,link.state,project)
+    const pending=pendingRows(rows)
+    const changes=rows.filter(r=>(r.canRead || r.canWrite) && !pending.includes(r))
     const conflict=changes.some(r=>r.kind==='conflict')
-    if (link.live && !link.sending && changes.some(r=>driver.settings.liveKeys.includes(r.key) && r.kind!=='unset')) {
-      link.live=false
-      notify(m.name+' · Device settings differ. Live paused. Review Compare & Sync.',true)
+    if (link.live) {
+      if (stale || !link.sending && changes.some(r=>r.live && ['device','conflict'].includes(r.kind))) {
+        stopLive(link)
+        notify(m.name+' · Live paused. Check Compare & sync.',true)
+      } else if (project!==link.project) {
+        const keys=changedKeys(link.rows,rows)
+        if (keys.some(key=>changes.some(r=>r.key===key))) {
+          stopLive(link)
+          notify(m.name+' · Resolve differences in Compare & sync before editing live.',true)
+        } else if (keys.length) {
+          for (const key of keys) link.queue.add(key)
+          schedule(link)
+        }
+      }
     }
+    link.project=project
+    link.rows=rows
     const bar=dock.querySelector(`[data-module="${m.id}"]`)
     if (!bar) return
     const signal=bar.querySelector('.signal')
@@ -117,12 +131,19 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     signal.textContent=stale?'Status stale · waiting for USB':text
     signal.classList.toggle('warning',stale || warning)
     const button=bar.querySelector('[data-act=sync]')
-    button.disabled=stale
+    button.disabled=stale || !!link.sending
     button.textContent=stale?'Compare':rows.every(r=>r.kind==='unavailable')?'Read only':
       changes.length?changes.length+(conflict?' · Conflict':' · Review'):'Compare'
     button.classList.toggle('difference',changes.length>0)
     button.classList.toggle('danger',conflict)
-    button.title=changes.length?'Compare & sync · System settings':'Compare system settings'
+    button.title='Compare & sync · All settings and presets'
+    const send=bar.querySelector('[data-act=send-edits]')
+    const draft=preview && preview!==project && preview.modules.find(other=>other.id===m.id)
+    const edits=draft && !stale?pendingRows(link.compare(draft,link.state,preview,false)):pending
+    send.hidden=!edits.length && !link.sending
+    send.disabled=!!link.sending || stale
+    send.textContent=link.sending?'Applying…':'Apply ('+edits.length+')'
+    send.title='Write and verify '+m.name+' edits · '+edits.map(r=>(r.pi===undefined?'':'P'+(r.pi+1)+' ')+(r.label??r.key)).join(', ')
     const live=bar.querySelector('[data-act=live]')
     live.textContent=mode(link)
     live.disabled=!link.live && (stale || !!driver.hid.controlReason(link.state,m.system.serial))
@@ -145,8 +166,8 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
       monitor.updateSettings(m,link)
       for (const b of document.querySelectorAll('#device-summary .usb-setup button:not([data-act=monitor]),.module-items [data-act=sync]'))
         b.disabled=stale
-      const apply=$('#device-summary') && $('#config .commit .primary')
-      const label=link.live && !stale?'Apply · Live power':'Apply to project'
+      const apply=$('#config .commit .primary')
+      const label=link.live && !stale && edits.some(r=>r.live)?'Apply · Live':'Apply to project'
       if (apply && apply.textContent!==label) apply.textContent=label
     }
   }
@@ -162,7 +183,8 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
         return `<div data-module="${m.id}">
           ${btn('monitor','',`<span>${esc(m.name)}</span><small class="signal" title="${esc(monitor.signalTitle)}"></small>`)}
           ${btn('sync','','Compare')}
-          ${btn('live','',mode(link),'','title="Live power settings for this module"')}
+          ${btn('send-edits','','Apply','primary')}
+          ${btn('live','',mode(link),'','title="Toggle Live for this module"')}
         </div>`
       }).join('')
     screen.innerHTML=expanded?modules.map(m=>
@@ -182,6 +204,7 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     const m=editor.current.modules.find(m=>m.id===id)
     if (!m) return
     if (kind==='close') {
+      stopLive(link)
       lastLogs.set(id,link.diagnostics())
       links.delete(id)
       if (link.error) notify(m.name+' · '+link.error,true)
@@ -197,6 +220,7 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     }
   }
   function reconcile() {
+    preview=null
     for (const [id,link] of links) {
       const m=editor.current.modules.find(m=>m.id===id)
       if (m && driverFor(m.profile).hid===link.protocol && m.system.serial===link.reference) continue
@@ -214,8 +238,14 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     expanded=false
     for (const link of active) void link.close()
   }
-  function compare(i,link) {
-    syncDialog(editor,i,link,render)
+  function compare(i,link,fresh=false) {
+    if (!link?.state || link.sending) return
+    clearTimeout(link.timer)
+    link.queue.clear()
+    syncDialog(editor,i,link,()=>{
+      link.project=editor.current
+      render()
+    },fresh)
     target(link)
   }
   function target(link) {
@@ -226,6 +256,7 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     link.moduleId=mod.id
     link.reference=mod.system.serial
     link.compare=comparisons(mod,link.state)
+    link.queue=new Set()
     links.set(mod.id,link)
   }
   function connections() {
@@ -260,7 +291,7 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     const hid=driverFor(snapshot().mod.profile).hid
     const link=new HidSession(hid,kind=>{
       if (kind==='opening' && link===candidate) {
-        const form=modal('Connect '+hid.name,'<p>Reading identity, configuration and status…</p>',()=>false,'Connect',discard)
+        const form=modal('Connect '+hid.name,'<p>Reading identity, configuration and presets…</p>',()=>false,'Connect',discard)
         form.querySelector('.primary').hidden=true
       }
       if (kind==='close' && link===candidate) {
@@ -283,13 +314,13 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
       candidate=null
       bind(mod,link)
       selectModule(i)
-      if (link.compare(mod,link.state).some(r=>r.canRead)) compare(i,link)
+      if (link.compare(mod,link.state,editor.current).some(r=>r.canRead || r.canWrite)) compare(i,link,true)
       else {
         $('#dialog').close()
-        notify(mod.name+' · '+link.info.model+' connected · '+(hid.controlReason(link.state)||'System settings read'))
+        notify(mod.name+' · '+link.info.model+' connected · '+(hid.controlReason(link.state)||'Settings read'))
       }
     }
-    const connected=await link.connect(navigator.hid)
+    const connected=await link.connect(navigator.hid,undefined,{banks:true})
     if (candidate!==link) return
     if (!connected) {
       discard()
@@ -301,41 +332,64 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     assignDevice(link,{editor,storage,mi:snapshot().mi,reset,attach,discard,online:m=>online(get(m))})
   }
 
+  function stopLive(link) {
+    link.live=false
+    clearTimeout(link.timer)
+    link.queue.clear()
+  }
   function toggleLive(m,link) {
-    const driver=driverFor(m.profile)
-    if (link.live) { link.live=false; update(m,link); return }
-    modal('Live power settings',`<p class="device-target">${esc(m.name)} · ${esc(link.state.serial||link.info.model)}</p>
-      <p>Applying power edits in Config writes and verifies them on this device. These settings may persist. Hardware, softclip, presets, undo and copies stay manual.</p>
-      <p>External changes pause Live. No settings are sent when enabling this mode.</p>`,()=>{
+    if (link.live) { stopLive(link); update(m,link); return }
+    modal('Enable Live',`<p class="device-target">${esc(m.name)} · ${esc(link.state.serial||link.info.model)}</p>
+      <p>Committed edits to matched EQ, crossover, levels, delay, input and power settings go to this module. Copies, undo and redo count as edits.</p>
+      <p>Filter and delay edits write EEPROM after each gesture and request a reload for the current preset. Use Apply for hardware, limiter, mixer and softclip. Review amplifier and bridge changes in Compare &amp; sync.</p>
+      <p>Enabling Live sends nothing. External changes pause Live.</p>`,()=>{
         if (!link.state || link.stale) throw new Error('Wait for a fresh device status first.')
-        if (link.compare(m,link.state).some(r=>driver.settings.liveKeys.includes(r.key) && r.canRead && r.kind!=='unset'))
-          throw new Error('Resolve differences in Compare & Sync first.')
+        if (link.rows.some(r=>r.live && ['conflict','device'].includes(r.kind)))
+          throw new Error('Resolve device changes in Compare & sync first.')
         link.live=true
         update(m,link)
       },'Enable Live')
     target(link)
   }
-  function applyConfig(before,after) {
-    const link=get(before)
-    if (!link?.state || link.stale || !link.live) return
+  function schedule(link) {
+    clearTimeout(link.timer)
+    link.timer=setTimeout(()=>send(link,true),400)
+  }
+  async function send(link,live=false) {
+    if (!link?.state || link.stale || link.sending || live && !link.live) return
+    const project=editor.current,i=project.modules.findIndex(m=>get(m)===link)
+    if (i<0) return
+    const mod=project.modules[i],base=structuredClone(link.state)
+    const rows=pendingRows(link.rows,live?link.queue:null)
+    clearTimeout(link.timer)
+    link.queue.clear()
+    if (!rows.length) return
+    const choices=Object.fromEntries(rows.map(r=>[r.key,'write']))
+    link.sending=true
+    update(mod,link)
+    const sent=[]
     try {
-      const patch=livePatch(before,after,link.state)
-      if (!Object.keys(patch).length) return
-      link.sending=true
-      driverFor(before.profile).settings.writeSettings(link,'power',patch,link.state,before.system.serial).then(result=>{
-        notify(after.name+' · '+result)
-      }).catch(e=>{
-        link.live=false
-        notify('Live paused. '+e.message,true)
-      }).finally(()=>{
-        link.sending=false
-        const mod=editor.current.modules.find(m=>m.id===before.id)
-        if (mod && link.state) update(mod,link)
-      })
+      await link.polling
+      if (link.stale || link.closed || live && !link.live) return
+      await transferSelection(link,project,i,base,choices,sent)
+      // Record the exact revision sent even if another edit landed during I/O.
+      link.compare(mod,link.state,project)
+      notify(mod.name+' · '+sent.join(' '))
     } catch (e) {
-      link.live=false
-      notify(e.message,true)
+      stopLive(link)
+      notify(mod.name+' · '+[...sent,e.message].join(' '),true)
+    } finally {
+      link.sending=false
+      const m=editor.current.modules.find(m=>get(m)===link)
+      if (m && link.state) {
+        update(m,link)
+        if (link.live && link.queue.size) schedule(link)
+      }
     }
+  }
+  function edited(next) {
+    preview=next
+    for (const m of paired()) update(m,get(m))
   }
   function action(act,b) {
     const {p,mi}=snapshot(),id=b.closest('[data-module]')?.dataset.module
@@ -346,6 +400,7 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
       case 'monitor': expanded=!expanded; refreshView(); route(); break
       case 'live': toggleLive(m,link); break
       case 'sync': compare(i,link); break
+      case 'send-edits': void send(link); break
       case 'usb-setup':
         deviceSetup(link,m,b.dataset.section)
         target(link)
@@ -360,8 +415,8 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     }
   }
   setInterval(()=>{
-    if (!document.hidden) for (const link of links.values()) void link.poll()
+    if (!document.hidden) for (const link of links.values()) if (!link.sending && !link.busy) link.polling=link.poll()
   },500)
-  return {toolbar,action,refreshView,close,reconcile,unverified,presetMarkers,applyConfig,connections,reconnect,
+  return {toolbar,action,refreshView,close,reconcile,unverified,presetMarkers,edited,connections,reconnect,
     editorView:()=>{ expanded=false }}
 }

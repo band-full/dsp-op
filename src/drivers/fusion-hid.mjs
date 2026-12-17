@@ -1,5 +1,5 @@
 import fusion from '../profiles/fusion.mjs'
-import { coefficientValue } from './fusion.mjs'
+import { coefficientValue, coefficientWord, limiter, validLimiterBank } from './fusion.mjs'
 
 // Stock PIC18 / ADAU1450. Offsets exclude the WebHID report ID.
 // 06 02 reads status. Sending 05 replaces the entire ordinary control block.
@@ -65,7 +65,7 @@ export function parseStatus(p) {
   const mute=!!(p[6]&128)
   return {
     preset:p[2],volume:db(3),applied:db(52),mute,muted:[1,2,4].map(bit=>!!(p[6]&bit)),
-    input:input(p[1]),active:input(p[50]),signal:!!(p[51]&1),
+    input:input(p[1]),active:input(p[50]),signal:!!(p[51]&1),route:p[11]&7,
     detect:!!(p[9]&1),bridged:!!(p[9]&2),wakeOnLine:!!(p[9]&8),softclip:!!(p[9]&16),
     standbyMode:p[7],standby:p[8],
     startup:db(21)===-200?null:db(21),
@@ -172,7 +172,8 @@ export const validVolume = cdb => Number.isInteger(cdb) && cdb>=fusion.volume[0]
 
 export function controlValues(status,preset=status.preset) {
   const [ch1,ch2,ch3]=status.muted
-  return {preset:status.preset,input:status.presets[preset-1].code,
+  return {preset:status.preset,input:status.presets[preset-1].code,route:status.route,bridged:status.bridged,
+    ...Object.fromEntries(status.presets.flatMap(({code,eq},i)=>[['input'+(i+1),code],['eq'+(i+1),eq]])),
     volumeCdb:toCdb(status.volume),mute:status.mute,ch1,ch2,ch3,...powerValues(status)}
 }
 
@@ -181,7 +182,7 @@ export function powerValues(s) {
     standbyMode:s.standbyMode,detect:s.detect,wakeOnLine:s.wakeOnLine,softclip:s.softclip}
 }
 
-const optionBits={detect:1,wakeOnLine:8,softclip:16}
+const optionBits={detect:1,bridged:2,wakeOnLine:8,softclip:16}
 const integer=(n,min,max)=>Number.isInteger(n) && n>=min && n<=max
 export function controlProblem({identity,status},base,patch) {
   const preset=Object.hasOwn(patch,'preset')?patch.preset:base.preset
@@ -194,8 +195,12 @@ export function controlProblem({identity,status},base,patch) {
   for (const [key,value] of Object.entries(patch)) {
     if (key==='volumeCdb') {
       if (!validVolume(value)) return 'Enter −96 to +18 dB in steps of 0.01 dB.'
-    } else if (key==='input') {
+    } else if (key==='input' || /^input[123]$/.test(key)) {
       if (!integer(value,0,inputs.length-1)) return 'Select a supported input.'
+    } else if (key==='route') {
+      if (!integer(value,0,4)) return 'Select a supported digital route.'
+    } else if (/^eq[123]$/.test(key)) {
+      if (typeof value!=='boolean') return 'Choose a Common EQ state.'
     } else if (key==='startupCdb') {
       if (value!==null && !validVolume(value)) return 'Choose last volume or −96 to +18 dB in 0.01 dB steps.'
     } else if (key==='standby') {
@@ -207,7 +212,8 @@ export function controlProblem({identity,status},base,patch) {
     if (old[key]!==now[key]) {
       const field=({volumeCdb:'Volume',input:'P'+preset+' input',mute:'Master mute',
         startupCdb:'Start-up volume',standby:'Standby delay',standbyMode:'Standby mode',detect:'Signal detection',
-        wakeOnLine:'Wake on line',softclip:'Softclip'})[key]??key.toUpperCase()+' mute'
+        wakeOnLine:'Wake on line',softclip:'Softclip',route:'Digital route',bridged:'Bridge mode'})[key]??
+        (key.startsWith('ch')?key.toUpperCase()+' mute':'P'+key.at(-1)+(key.startsWith('eq')?' Common EQ':' input'))
       return field+' changed on the device. Reset and review the current settings.'
     }
   }
@@ -230,19 +236,22 @@ function control({state,lastStatus:raw},base,patch) {
   if ('standbyMode' in patch) packet[7]=patch.standbyMode
   for (const [key,bit] of Object.entries(optionBits))
     if (key in patch) packet[9]=(packet[9]&~bit)|(patch[key]?bit:0)
-  if ('input' in patch) {
-    const at=11+packet[2]
-    packet[at]=(raw[at]&0xf0)|patch.input
+  if ('route' in patch) packet[11]=patch.route
+  for (let n=1;n<=fusion.presets;n++) {
+    const at=11+n,input=patch['input'+n]??(n===packet[2]?patch.input:undefined)
+    if (input!==undefined) packet[at]=(packet[at]&0xf0)|input
+    if ('eq'+n in patch) packet[at]=(packet[at]&~16)|(patch['eq'+n]?16:0)
   }
   for (const [key,bit] of Object.entries({mute:128,ch1:1,ch2:2,ch3:4}))
     if (key in patch) packet[6]=(packet[6]&~bit)|(patch[key]?bit:0)
   if (settingsMatch(packet,raw)) return null
   const accept=p=>settingsMatch(packet,p)
-  return {name:'control',packet,reply:5,accept,async readback(read,echo,latestStatus) {
+  return async (exchange,latestStatus)=>{
+    await exchange('control',{packet,reply:5,accept})
     // Unsolicited status can match the command. Verify a separate read and the latest report.
-    const result=await read('status')
+    const result=await exchange('status')
     check(accept(result) && accept(latestStatus()),'Device settings differ from the command.')
-  }}
+  }
 }
 
 function settingsMatch(command,p) {
@@ -264,7 +273,18 @@ export function hardwareProblem(board,base,patch) {
     return 'Unrecognised amplifier or channel layout. Hardware editing is unavailable.'
   const old=hardwareValues(base),now=hardwareValues(board)
   for (const [key,value] of Object.entries(patch)) {
-    if (key==='moduleCode') {
+    if (/^limiter[123]$/.test(key)) {
+      const index=Number(key.at(-1))-1
+      if (!validLimiterBank(value)) return 'Invalid limiter settings.'
+      const words=config=>JSON.stringify(limiter.comparison(config.outputs[index]))
+      if (words(board.config)!==words(base.config)) return 'Limiter changed on the device. Read again before editing.'
+      continue
+    } else if (key==='amp') {
+      if (!integer(value,1,amps.length-1) || outputCount(value,id.third)!==id.outputs)
+        return 'Choose an amplifier with the same physical output layout.'
+      if (base.identity.amp!==id.amp) return 'Amplifier changed. Read the device again.'
+      continue
+    } else if (key==='moduleCode') {
       if (!integer(value,1,modules.length-1)) return 'Select a recognised module type.'
     } else if (!Object.hasOwn(now,key) || typeof value!=='boolean') return 'Unsupported hardware setting.'
     if (old[key]!==now[key]) return 'Hardware settings changed on the device. Read again before editing.'
@@ -276,7 +296,7 @@ export function hardwareProblem(board,base,patch) {
 // 66/01 rewrites the complete block. Never echo the formatter argument, gain
 // placeholders, detected hardware or undefined bytes. Preserve raw Q8.24 words.
 const hardwareRanges=[[10,12],[13,18],[20,62]]
-function configuration({board},base,patch) {
+function configuration({board,state},base,patch) {
   checkTarget(board,base)
   const problem=controlReason(board) || hardwareProblem(board,base,patch)
   check(!problem,problem)
@@ -286,23 +306,126 @@ function configuration({board},base,patch) {
   const packet=new Uint8Array(fusion.usb.reportBytes)
   packet.set([0x66,1])
   for (const [start,end] of hardwareRanges) packet.set(raw.subarray(start,end),start)
-  const desired={...hardwareValues(board),...patch}
+  const desired={amp:id.amp,...hardwareValues(board),...patch}
+  packet[10]=desired.amp
   packet[11]=desired.moduleCode
   packet[13]=Number(desired.third)
   packet[14]=Number(desired.fanEnabled) | (desired.stereo?128:0)
+  const data=new DataView(packet.buffer)
+  for (const n of fusion.outputs) {
+    const l=patch['limiter'+n]
+    if (!l) continue
+    check(state.status.bridged===base.status.bridged,'Bridge mode changed on the device.')
+    for (const [j,key] of ['threshold','attack','release'].entries())
+      data.setInt32(20+12*j+4*(n-1),coefficientWord(l[key]),true)
+    packet[55+n]=l.ohms*fusion.limiter.loadScale
+    if (l.watts!==undefined) packet[58+n]=l.watts/fusion.limiter.powerStep
+  }
   const matches=p=>p[0]===0x66 && p[12]===id.hardware &&
     hardwareRanges.every(([start,end])=>packet.subarray(start,end).every((v,i)=>v===p[start+i]))
   if (matches(raw)) return null
   const expected={
-    identity:{...id,third:desired.third,outputs:outputCount(id.amp,desired.third)},
+    identity:{...id,amp:desired.amp,third:desired.third,outputs:outputCount(desired.amp,desired.third)},
     config:{moduleCode:desired.moduleCode,stereo:desired.stereo},serial:board.serial,
   }
-  return {name:'configuration-write',packet,reply:0x66,async readback(read,echo) {
+  return async exchange=>{
+    const echo=await exchange('configuration-write',{packet,reply:0x66})
     // r[1] is not an acknowledgement. Independently query 06 01 and 06 03.
-    const result=await verifyTarget(read,expected)
+    const result=await verifyTarget(exchange,expected)
     check(matches(echo) && matches(result.raw),'Hardware readback differs from the configuration sent.')
     return {identity:result.identity,config:result.config}
-  }}
+  }
+}
+
+function report(...fields) {
+  const packet=new Uint8Array(fusion.usb.reportBytes)
+  packet.set(fields)
+  return {packet,reply:packet[0]}
+}
+
+const same=(a,b)=>a.length===b?.length && a.every((v,i)=>v===b[i])
+const memory=address=>report(0x65,32,address,address>>8)
+
+// Physical bank numbers are independent of the speaker's acoustic order.
+function location(key) {
+  const match=/^p([123])c([0123])$/.exec(key)
+  check(match,'Invalid FusionAmp bank.')
+  const [,preset,ch]=match.map(Number)
+  return {preset,ch,size:ch?512:256,
+    address:ch?0xe00+(preset-1)*0x600+(ch-1)*512:0xb00+(preset-1)*256}
+}
+
+function bankKeys(state) {
+  return state.status.presets.flatMap((_,i)=>[0,...muteChannels(state.identity)].map(ch=>'p'+(i+1)+'c'+ch)).concat('mix')
+}
+
+async function readBanks(exchange,keys) {
+  const banks={}
+  for (const key of keys) {
+    if (key==='mix') {
+      banks.mix=(await exchange('mixer-read',report(0x67,0))).slice(2,38)
+      continue
+    }
+    const {size,address}=location(key)
+    const image=banks[key]=new Uint8Array(size)
+    for (let i=0;i<size;i+=32)
+      image.set(bytes(await exchange('bank-read',memory(address+i))),i)
+  }
+  return banks
+}
+
+async function storeBlock(exchange,address,block) {
+  const lo=address&255,hi=address>>8
+  const send=async (name,fields,status=0)=>{
+    const reply=await exchange(name,report(0x64,...fields))
+    check(reply[1]===status && reply[2]===lo && reply[3]===hi,'Unexpected EEPROM write response.')
+  }
+  await send('bank-begin',[0,lo,hi])
+  for (let i=0;i<128;i+=32)
+    await send('bank-append',[1,32,...block.subarray(i,i+32)],i===96?1:0)
+  await send('bank-commit',[2,0])
+  await new Promise(resolve=>setTimeout(resolve,20))
+  for (let i=0;i<128;i+=32) {
+    const data=bytes(await exchange('bank-readback',memory(address+i)))
+    check(same(data,block.subarray(i,i+32)),'EEPROM readback differs from the data sent.')
+  }
+}
+
+function writeBanks({current,state},base,patch) {
+  const changed=[]
+  for (const [key,image] of Object.entries(patch)) {
+    check(bankKeys(state).includes(key),'Check the active device outputs.')
+    check(same(current[key],base[key]),'Preset data changed on the device. Read again before writing.')
+    check(image.length===(key==='mix'?36:location(key).size),'Incomplete bank image.')
+    if (key==='mix' || !same(image,current[key])) changed.push(key)
+  }
+  if (!changed.length) return null
+  return async exchange=>{
+    const written=[]
+    for (const key of changed) {
+      const image=patch[key]
+      if (key==='mix') {
+        const echo=await exchange('mixer-write',report(0x67,1,...image))
+        const read=await exchange('mixer-read',report(0x67,0))
+        check([echo,read].every(p=>same(image,p.subarray(2,38))),'Mixer readback differs from the data sent.')
+        continue
+      }
+      const bank=location(key)
+      for (let i=0;i<image.length;i+=128) {
+        const block=image.subarray(i,i+128)
+        if (!same(block,current[key].subarray(i,i+128))) await storeBlock(exchange,bank.address+i,block)
+      }
+      written.push(bank)
+    }
+    const status=parseStatus(await exchange('status'))
+    const active=written.filter(b=>b.preset===status.preset)
+    if (active.some(b=>b.ch)) {
+      const reply=await exchange('preset-reload',report(8,2))
+      check(reply[1]===1,'Preset reload request rejected.')
+    }
+    if (active.some(b=>!b.ch)) await exchange('eq-reload',report(0x64,3))
+    return {banks:{...state.banks,...patch},status,reloadRequested:active.length>0}
+  }
 }
 
 export const fusionHid={
@@ -312,6 +435,6 @@ export const fusionHid={
     model:config.model,outputs:identity.outputs,preset:status.preset,
     firmware:`DSP ${identity.firmware??'unknown'} · MCU build ${identity.build}`,
   }),
-  controlReason,verifyTarget,control,configuration,
+  controlReason,verifyTarget,control,configuration,bankKeys,readBanks,writeBanks,
   controlProblem,controlValues,hardwareProblem,hardwareValues,powerValues,muteChannels,deviceLimiter,toCdb,
 }

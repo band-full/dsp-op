@@ -1,3 +1,4 @@
+const digitalRoutes=['Left','Right','L + R','User mixer','Mono']
 const amplifiers = [
   ['Unknown'], ['NC122MP',1.083,.4629], ['NC252MP',1.07,.7559],
   ['NC250MP',1.075,.6094], ['NC500MP',1.075,.8783], ['NC502MP',1.075,1],
@@ -17,7 +18,8 @@ export default Object.freeze({
   rate:93750, presets:3, common:9, channel:15, fir:false,
   coefficientFormat:'Q8.24', fractionalBits:24, mixScale:256, gainInFirstSection:true,
   commonTypes:['PK','LS','HS','BQ'],
-  minFrequency:1, gain:[-32.768,32.767], q:[.001,32.767], trim:[-96,24],
+  commonParams:{editor:'HFD', digits:3, gain:[-32.768,32.767], q:[.001,32.767]},
+  minFrequency:1, trim:[-96,24],
   delaySamples:{1:4500,2:4500,3:3000},
   outputs:[1,2,3], defaultOutputs:2, families:{1:'xx1 · 1 output',2:'xx2 · 2 outputs',3:'xx3 · 3 outputs'},
   layouts:{
@@ -27,7 +29,7 @@ export default Object.freeze({
   },
   inputs:['Digital','S/PDIF','AES','Optical','Bluetooth','XLR','RCA','SUB'],
   analogInputs:['XLR','RCA','SUB'],
-  sources:['Left','Right','L + R','Analog','User mixer'],
+  digitalRoutes, sources:[...digitalRoutes,'Analog'],
   mixerRequires:{oem:'OEM module',stereo:'StereoDSP'},
   signals:{eq:'EQ · unity input',left:'Left input',right:'Right input',both:'L = R · routed'},
   volume:[-96,18], standby:[1,255], standbyModes:['Off','Low power'],

@@ -238,7 +238,7 @@ function draw(p=configPreview??editor.current,header=true) {
     for (const s of visible) if (s.recordings) s.smoothed=smoothMagnitude(s.fn,smoothing)
   }
   if (temporal) time.update(visible,responseView,profile.rate,$('#time-span'))
-  plot.update(visible,page==='eq'?filters:null,selected,pathColor(mod,ci),selectedScale,profile,temporal?time:null)
+  plot.update(visible,page==='eq'?filters:null,selected,pathColor(mod,ci),selectedScale,temporal?time:null)
 }
 
 function files() {
@@ -274,16 +274,14 @@ function render() {
   } else if (page==='levels') panel.innerHTML=levels(ctx)
   else setupPanel(page,ctx,next=>{
     const scrollTop=$('#config .form-body').scrollTop
-    if (next) {
-      editor.commitPreview(next)
-      if (page==='system') usb.applyConfig(mod,next.modules[mi])
-    }
+    if (next) editor.commitPreview(next)
     ci=ctx.ci
     loadAsset()
     render()
     if ($('#config')) $('#config .form-body').scrollTop=scrollTop
   },p=>{
     configPreview=p
+    usb.edited(p)
     ci=Math.min(ctx.ci,activeCount(p.modules[mi]))
     if (asset?.c!==ci) loadAsset()
     draw(p)
@@ -307,6 +305,7 @@ function change(edit) {
   catch(e) { render(); notify(e.message,true); return false }
 }
 function dirty() {
+  usb.edited()
   $('.project-menu i').hidden=false
   $('[data-act=undo]').disabled=false
   $('[data-act=redo]').disabled=true
@@ -556,8 +555,11 @@ function activate(action,b) {
   const {id,key}=b.dataset,i=Number(b.dataset.i),n=Number(b.dataset.n)
   switch(action) {
     case 'device': case 'monitor': case 'sync': case 'live':
-    case 'usb-setup': case 'usb-disconnect': case 'usb-refresh': case 'usb-log':
+    case 'usb-setup': case 'send-edits': case 'usb-disconnect': case 'usb-refresh': case 'usb-log':
       usb.action(action,b)
+      break
+    case 'eq-toggle':
+      change(next=>snapshot(next).path.bypass=!path.bypass)
       break
     case 'menu-module':
       $('.module-items').hidden=false
@@ -653,6 +655,10 @@ const pending=()=>$('#config,#auto-eq')?.dataset.dirty
 const previewActions=new Set(['legend','design','menu-project','menu-module','revert',
   'monitor','usb-disconnect','usb-refresh','usb-log','usb-apply','usb-preset','usb-reset'])
 function run(action,b) {
+  if (action==='send-edits' && $('#config')?.dataset.dirty) {
+    if ($('#config .commit .primary').disabled) return notify('Check the highlighted values.',true)
+    $('#config').requestSubmit()
+  }
   if (pending() && !previewActions.has(action) && !(action==='live' && b.getAttribute('aria-pressed')==='true')) {
     notify('Apply or discard the preview first.',true)
     return
@@ -685,11 +691,12 @@ function numberEdit(input,commit) {
     else if (id==='master') ctx.mod.system.master=v
     else setValue(ctx.preset,id,key,v)
     if (commit) { editor.commit(next); dirty() }
-    else validate(next,false)
+    else { validate(next,false); usb.edited(next) }
     if (page==='levels') syncLevels(ctx,commit?null:input)
     else if (commit) syncTable(ctx,selected)
     draw(next,!!n && !commit && !filterAt(snapshot().path,+n))
   } catch(e) {
+    usb.edited()
     if (!commit) return
     notify(e.message,true)
     if (page==='levels') syncLevels(snapshot())

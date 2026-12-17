@@ -47,7 +47,7 @@ export function validateSystem(module,profile) {
 
 export function validateRouting(module,bank,profile) {
   if (!profile.inputs.includes(bank.input) || !profile.sources.includes(bank.source) ||
-    profile.analogInputs.includes(bank.input)!==(bank.source==='Analog') ||
+    (bank.source==='Analog' && !profile.analogInputs.includes(bank.input)) ||
     (bank.source==='User mixer' && !mixerEnabled(profile,module.system)))
     throw new Error('Check the input and user mixer options in Config.')
   if (!Array.isArray(bank.mix) || bank.mix.length!==profile.outputs.length ||
@@ -62,7 +62,7 @@ export function routeGain(module,bank,channel,signal,preview=true) {
   if (mute) return 0
   let pair=bank.source==='User mixer' ? bank.mix[channel-1] : stereoPair(bank.source)
   if (preview) pair=pair.map(driverFor(module.profile).dsp.mixWord)
-  const weight=bank.source==='Analog' ? 1 :
+  const weight=profileFor(module).analogInputs.includes(bank.input) ? 1 :
     signal==='left' ? pair[0] : signal==='right' ? pair[1] : pair[0]+pair[1]
   return weight*10**(master/20)
 }

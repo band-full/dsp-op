@@ -6,7 +6,7 @@ modules, one to three outputs per module, three presets, manual tuning,
 [Auto EQ](#auto-eq) and file exchange. The editor works offline. Optional
 [WebHID](https://developer.chrome.com/docs/capabilities/hid) support shows
 the configuration and live status of a stock PIC18 FusionAmp. Stock 1.51
-also supports per-device playback controls and system settings.
+also supports playback controls and two-way sync of settings and presets.
 
 ## Run the editor
 
@@ -20,7 +20,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 Open [DSP Operator](http://127.0.0.1:8765/). The editor starts with an
 xx2 stereo pair, flat EQ and manual crossovers. Choose **New project**
 from the project name menu to select a different module family or load
-an example. Editor changes stay in the project.
+an example. Each connection starts in Offline mode.
 
 The import map in `index.html` loads all modules with one revision per
 page load on localhost. Include new modules in that map and bump the
@@ -41,7 +41,8 @@ mapping. Use **Skip** for unused outputs. Copying a crossover requires the
 same layout and order. The preview lists changed sections and levels.
 Copies preserve the original coefficients and delays. The preview flags
 different filter settings that produce identical DSP words. Copying is one project
-edit. The receiving serial, measurements and physical device stay unchanged.
+edit. The receiving serial and measurements stay unchanged. In Live, committed
+copies can also update the device.
 
 ### Connect a FusionAmp
 
@@ -54,8 +55,8 @@ edit. The receiving serial, measurements and physical device stay unchanged.
    project. The current preset and signal path stay selected when available.
    No settings are sent.
 2. For an unknown serial, assign an available module, add a new module
-   or create a project. A new module starts with flat EQ and the available
-   system settings. If another browser project references this serial,
+   or create a project. A new module imports the available settings and
+   presets. If another browser project references this serial,
    you can open that project and connect to its matching module. Ambiguous
    or missing serials require a choice. A blank serial is session-only.
 3. Repeat **Connect** for each board. A dot marks connected modules.
@@ -71,7 +72,7 @@ edit. The receiving serial, measurements and physical device stay unchanged.
    preset, active input, applied volume and differences per module.
    **Monitor** expands all boards side by side. **Editor** returns to the
    signal path. Status refreshes every half second while the page is visible.
-   **Refresh** also reads the configuration and device labels. A change to
+   **Refresh** also reads configuration, labels and preset banks. A change to
    CH3 on the same identified 1.51 board appears in the comparison.
 
 On reload, the editor reads the serials of authorised FusionAmps if the
@@ -115,32 +116,40 @@ Unrelated settings are preserved from a fresh read. A timeout during an
 initial or full read, a preflight check, a write or verification closes the
 session. Reconnect to check the device. Writes are never retried automatically.
 
-### Write system settings
+### Compare, apply and edit live
 
-**Compare & sync** shows project and device values together. The same
-differences appear by their fields in **Config** and **Limiter**. The app
-remembers the last matching value per module, serial and field in this
-browser when storage is available. Start-up volume uses hundredths of a
-decibel. A different change on both sides creates a conflict.
+**Compare & sync** reads the module and all three presets. Choose **To
+project**, **To device** or **Skip** per row. The arrows at the top cover
+the whole module. Preset arrows cover that preset. Bulk actions skip
+conflicts and leave hardware, limiter, master volume and mute writes for
+individual selection. The download icon saves the displayed device snapshot
+as JSON, including the serial and bytes of the banks that were read.
 
-Choose **To project**, **To device** or **Skip** per row. Bulk actions
-skip conflicts. Select each hardware write explicitly. Review the summary
-and apply. A fresh read checks the selected values. Power and hardware
-writes are verified separately. If a later operation fails, already verified
-writes remain on the device. Imports commit together after verification.
-Undo affects project edits only. Importing the output layout updates all
-presets of that module. The module family, amplifier, bridge mode and each
-physical limiter bank can be imported into the project only. Limiter
-comparison uses the load, power rating and exact Q8.24 words. Softclip has
-a separate sync row. EQ, routing, delays and mixer weights stay local.
+The browser remembers matching values per module, serial and setting.
+If both sides change differently, resolve the conflict in **Compare & sync**.
+Imports commit together after verification. Output layout changes affect all
+presets. The module family is inferred from hardware where possible. To
+leave OEM, choose the exact stock model in **Config → Hardware**.
 
-**Offline** keeps project edits local while the monitor follows each board.
-Explicit transfers and device controls remain available. Click **Offline**
-on a connected module to enable **Live** for that session after resolving
-power differences. **Apply · Live power** in **Config** also sends and
-verifies the edited start-up, standby, detection and wake options. External
-power differences pause Live. Hardware and softclip always require an
-explicit transfer. Copies, undo, redo and preset selection never write USB.
+- **Offline** keeps edits local. **Apply (N)** on the module's bottom bar
+  writes and verifies N project changes against previously matching values.
+  It can also commit a valid panel preview in the same click. Hover for
+  the list. Initial differences and external edits stay in **Review**.
+- Click **Offline** to enable **Live** for one module. Enabling sends
+  nothing. Committed EQ, crossover, level, delay, input and power edits
+  follow automatically, including linked edits, copies, undo and redo.
+  Dragging previews the curve. A 400 ms pause groups completed edits.
+  External changes to live fields and stale status pause Live.
+- Use **Apply** for hardware, limiter, softclip and user mixer changes.
+  Select amplifier and bridge writes individually in **Compare & sync**.
+  Check the wiring and limiter settings before changing either.
+
+Filter and delay edits in **Live** write EEPROM. The app reads back each
+changed 128-byte block before writing another. Keep USB and power connected.
+An interruption can leave a partial update. Verified writes remain on the
+module. Changes to the requested preset issue a reload request after
+verification. Editing an inactive preset leaves the current preset selected.
+Readback confirms stored bytes. Check DSP activation and audio separately.
 
 For direct edits, expand **Direct device controls** under **Config**.
 Use **Read again** to discard the draft and refresh the device. The download
@@ -167,6 +176,28 @@ and checks the result, including unchanged fields. **Previous** previews
 the values changed by the last successful write while the dialog is open.
 Writing those values back requires a separate **Write & verify**.
 
+### Reading filters from a device
+
+Comparison uses the five quantised words in each physical section and the
+delay in samples. Matching filters keep their design parameters, links and
+crossover assignments. Importing a changed fixed section converts that
+preset's crossover on the selected module to manual filters. Replaced
+parameters are unlinked.
+
+Common EQ can be bypassed per preset. Its editor always shows the filter
+curve. Output graphs include it only when enabled. An imported section uses
+the stored filter parameters if they recreate the exact words. Otherwise
+it becomes an editable raw biquad. Channels contain coefficients only.
+Section 1 includes gain and polarity. A pure multiplier imports as gain
+and polarity when representable. A composite first biquad keeps the full
+response with the channel trim and polarity reset to neutral.
+
+The project keeps full precision. The DSP coefficients use the project
+values. For Common EQ, a separate copy for HFD stores Q and gain to three
+decimal places. Orange fields exceed that copy’s range and are clamped
+only in the copy. Raw biquads appear there as disabled flat peaks.
+Saving from HFD can overwrite the original coefficients.
+
 ### Set up a speaker
 
 1. Select the module and preset in the two top bars. **Config** holds
@@ -176,7 +207,8 @@ Writing those values back requires a separate **Write & verify**.
    **Active outputs**. This affects all presets on the selected module.
    Disabling an output removes its automatic splits and excludes it from
    the sum. Its manual EQ, levels, links and measurements stay on that output.
-2. **Input** assigns a source. To mix digital channels, enable OEM and
+2. **Input** selects the input per preset and one digital route for all
+   presets. To mix digital channels, enable OEM and
    StereoDSP in **Config**, then select **User mixer** in **Input**.
    Each output has two signed weights per preset. The device preview uses
    steps of 1/256. Analog inputs use the mono path.
@@ -210,7 +242,7 @@ created from a stock 1.51 device imports its supported limiter settings.
 For an existing module, **Load device limiter** previews all three banks
 from the last read. Use **Refresh** in Monitor first if needed. Max power
 is a separate stored rating. Click a highlighted rating to recalculate
-that channel's threshold. **Apply to project** leaves the device untouched.
+that channel's threshold. Use **Apply** on the module bar to write changed limiter banks.
 
 **Link times** applies attack and release edits to all visible channels.
 The project keeps full-precision coefficients. Monitor shows the times
@@ -300,35 +332,65 @@ high-pass to the natural BW2. The external sub is outside the module sum.
    If recorded through the current filters, select that option on import.
 2. Choose **Full** to include the fixed crossover and match its final
    acoustic target. **Before** fits the driver to flat or to the remaining
-   BW2 slope. Without a configured split the target is flat.
+   BW2 slope. For a woofer, check **Reference** and **BW2 target** before
+   fitting. Enter the same values for both speakers to match their goals.
+   Reference uses measurement dB before plot offset. Clear either field
+   to restore its automatic value.
 3. Set **From** and **To** to the usable measurement range. The highlighted
    band also respects **Target floor** on the final response (default
-   −24 dB) in either view. Set the maximum number of new sections, Q,
-   boost and cut. Boost and cut limit the new correction across 20 Hz
+   −24 dB) in either view. **Max Q** defaults to 20. Boosts also have
+   a fixed Q ceiling of 8. Their slowest quantised pole must decay by
+   60 dB within 500 ms. These limits apply to proposed sections, including
+   edits in the preview. Boost and cut in dB limit the correction across 20 Hz
    to 20 kHz, including the combined effect of all proposed sections.
 4. Choose **Fit EQ**. Compare **Current** and **Proposed** with **Target**.
-   **Correction** shows only the new filters. The graph aligns each response
-   to the target by its median deviation in dB. Channel gain stays fixed.
+   **Correction** shows only the new filters. Channel gain stays fixed.
    Adjust Hz, dB or Q in the proposed rows to update the preview.
 5. **Apply EQ** fills free slots in this preset and output. **Undo** removes
    the whole proposal. All existing sections, including bypassed and linked
    filters, are held fixed on each run. **Stop** and **Cancel** discard the
    proposal. No filter or gain changes are sent to USB.
 
+When **Auto EQ** opens on a woofer, it first weights the measurement.
+Deep local dips receive less weight. When phase is available, rapid
+changes in excess phase can reduce the weight to zero. Orange shading
+shows reduced weight. Hover to read the percentage. These are estimates
+from a single measurement. Without phase only the dip test is available.
+
+The weighted response before project EQ determines the midpoint of a
+6.02 dB baffle step, the natural BW2 corner and the lower plateau level.
+Auto uses this lower plateau as **Reference**, so a baffle step alone
+calls for a high-shelf cut.
+The estimate uses the measured band up to the upper crossover's −24 dB
+point. A configured acoustic handoff takes precedence over the estimated
+corner. If the corners cannot be resolved, Auto EQ uses the measured
+reference and leaves the crossover target intact.
+
+**Fit EQ** fits the measured response to the chosen target in one pass.
+Where the driver falls below the model, the combined boost of all proposed
+sections is limited to the gain the model needs to reach the target, taking
+existing filters into account. This limit also applies at zero weight,
+where the measurement contributes nothing to the fit error. Each new
+boost peak requires full weight within a sixth of an octave on either side.
+The crossover and output gain stay fixed.
+
 The [fitter](src/auto-eq.mjs) minimises mean absolute error in dB on a
 logarithmic grid, adding peaks and shelves and refitting the proposed
 sections together. It stops when the next section improves the mean by
 less than 0.001 dB. **Smoothing** starts at **Off** independently of the
 editor display. It applies to the complete residual during fitting.
-The error readouts use the raw measurement. The electrical peak includes
+Mean absolute, RMS and maximum errors use the unsmoothed measurement
+inside the fit band, omitting zero-weight points. The electrical peak includes
 common EQ, output gain and the full crossover at unity input.
 
 To match levels after applying filters, reopen **Auto EQ → Normalize**.
 Enter the desired reference in the same units as the measurement including
 its offset. For example, enter 85 for a target of 85 dB SPL with zero
-offset. **Apply gain** adjusts the output trim using the mean deviation
-in the selected portion of the final target's −3 dB passband. Linked
-gains follow. This is a separate undoable edit.
+offset. **Apply gain** adjusts the output trim using the current mean
+deviation in the reference band. For woofers and subwoofers this defaults
+to one octave below and half an octave above the upper split. Without
+a reference band it uses the selected portion of the final target's
+−3 dB passband. Linked gains follow. This is a separate undoable edit.
 
 ### Inspect impulse and step responses
 
@@ -434,7 +496,7 @@ newer to check the editor and simulated devices.
   before applying it to any member. Encode values independently at each
   target's sample rate and precision.
 - Support undo, redo, preset duplication and comparison. Opening a file,
-  switching the editor's preset and undoing edits affect only the project.
+  switching the editor's preset and undoing offline edits affect only the project.
   Reopening a project must reproduce the same curves and encoded values.
   Explain incompatible files without overwriting the current project.
 

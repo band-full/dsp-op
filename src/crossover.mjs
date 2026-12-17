@@ -100,8 +100,14 @@ export function acousticBands(plan,profile,order) {
     const band=parts.filter(p=>p.channel===channel)
     const natural=band.map(p=>p.target).filter(Boolean)
     const final=band.map(p=>p.final)
+    const highPass=final.find(f=>f.type.startsWith('HP'))
+    const bass=natural.find(f=>f.type==='HP')
     const slopes=final.filter(f=>f.type!=='AP').map(f=>isLR4(f.type)?'LR4':'BW2')
     return {channel,label:[...new Set(slopes)].join(' + ')+' target',
+      highPass:highPass?.frequency,upper:highPass?model(final.filter(f=>f.type.startsWith('LP'))):null,
+      // Permit Auto EQ to retarget only the acoustic part of a handoff.
+      bass:bass && {frequency:bass.frequency,before:model(natural.filter(f=>f!==bass)),
+        final:model(band.flatMap(p=>p.target!==bass?[p.final]:p.fixed?[bass]:[]))},
       final:model(final),before:natural.length?model(natural):null}
   })
 }

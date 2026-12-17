@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import profile from '../src/profiles/fusion.mjs'
 import { magnitude, phase, sum, sections, design } from '../src/dsp.mjs'
-import { encodeSection, transfer, compile, designBank, coefficientWord, coefficientBytes, samples } from '../src/drivers/fusion.mjs'
+import { encodeSection, transfer, compile, designBank, coefficientWord, coefficientBytes, commonEQBytes, samples } from '../src/drivers/fusion.mjs'
 import { Editor, createProject, newFilter, setValue, fields, group, link, validate, changeType, applyCrossover } from '../src/project.mjs'
 import { newCrossover } from '../src/crossover.mjs'
 
@@ -171,4 +171,32 @@ test('FusionAmp encodes peak, low-pass and padding in physical order',()=>{
     '7b13ef00df250ffedae40201ac070eff21daf001' +
     '2f4700005d8e00002f470000c69610ff804cee01' +
     '0000000000000000000000010000000000000000')
+})
+
+test('Common EQ uses the factory flat image for empty slots',()=>{
+  const image=commonEQBytes({filters:[]})
+  assert.equal(image.length,256)
+  assert.deepEqual([...image.slice(252)],[255,255,0x5d,0x3e])
+})
+
+test('only the editor records saturate and round in the Common EQ bank',()=>{
+  const path={filters:[
+    newFilter('PK',1024.126,36,60),
+    {...newFilter('LS',500,-40,.0001),enabled:false},
+    {...newFilter('HS',5000,-2.6789,Math.SQRT1_2),slot:4},
+    {type:'BQ',enabled:true,coefficients:[.25,.125,-.0625,-1.25,.375]},
+  ]}
+  const before=structuredClone(path)
+  const image=commonEQBytes(path),view=new DataView(image.buffer)
+  const metadata=i=>{
+    const at=180+i*8
+    return [image[at],view.getUint32(at+1,true)&0xffffff,view.getInt16(at+4,true),view.getInt16(at+6,true)]
+  }
+  assert.deepEqual(metadata(0),[128,102413,32767,32767])
+  assert.deepEqual(metadata(1),[1,50000,1,-32768])
+  assert.deepEqual(metadata(2),[128,20000,707,0])
+  assert.deepEqual(metadata(3),[130,500000,707,-2679])
+  assert.deepEqual(metadata(4),[0,100000,707,0])
+  assert.deepEqual(path,before)
+  assert.deepEqual(image.slice(0,180),coefficientBytes(before,9))
 })

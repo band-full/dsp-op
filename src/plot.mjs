@@ -55,11 +55,11 @@ export function position(f) {
   return [f.frequency,hasGain(f.type)?f.gain:0]
 }
 
-export function adjustment({f,x0,y0,wing},px,py,w,h,range,profile) {
+export function adjustment({f,x0,y0,wing},px,py,w,h,range) {
   if (f.xo) return {}
-  if (wing) return {q:clamp(f.q*2**((x0-px)*wing*9/w),...profile.q)}
+  if (wing) return {q:f.q*2**((x0-px)*wing*9/w)}
   const change={frequency:clamp(f.frequency*1000**((px-x0)/w),20,20000)}
-  if (hasGain(f.type)) change.gain=clamp(f.gain+(y0-py)*range/h,...profile.gain)
+  if (hasGain(f.type)) change.gain=f.gain+(y0-py)*range/h
   return change
 }
 
@@ -100,7 +100,7 @@ export class Plot {
       if (!this.editable || this.hit(e) || e.offsetX<this.left || e.offsetX>this.left+this.w ||
         e.offsetY<this.top || e.offsetY>this.top+this.h) return
       const hz=20*1000**((e.offsetX-this.left)/this.w)
-      const gain=clamp(this.scale-(e.offsetY-this.top)*this.range/this.h,...this.profile.gain)
+      const gain=this.scale-(e.offsetY-this.top)*this.range/this.h
       onDrag('insert',null,{frequency:hz,gain})
     }
     const finish=e=>{
@@ -149,7 +149,7 @@ export class Plot {
       if (document.activeElement.matches('.number input')) document.activeElement.blur()
       e.preventDefault()
       const scale=e.shiftKey ? .0001 : .0008
-      onDrag('wheel',pt.f,{q:clamp(pt.f.q*Math.exp(-delta*scale),...this.profile.q)})
+      onDrag('wheel',pt.f,{q:pt.f.q*Math.exp(-delta*scale)})
       this.tip(e,pt.f.id)
     },{passive:false})
   }
@@ -180,7 +180,7 @@ export class Plot {
     }
     if (!this.w) return
     if (this.drag) {
-      const values=adjustment(this.drag,e.offsetX,e.offsetY,this.w,this.h,this.range,this.profile)
+      const values=adjustment(this.drag,e.offsetX,e.offsetY,this.w,this.h,this.range)
       if ('gain' in values) values.gain=clamp(values.gain,this.scale-this.range,this.scale)
       this.onDrag('move',this.drag.f,values)
       return
@@ -203,7 +203,9 @@ export class Plot {
     })
     const gain=f&&hasGain(f.type)?` · ${Number(f.gain.toFixed(3))} dB`:''
     const q=f&&adjustable(f)?` · Q ${Number(f.q.toFixed(4))}`:''
-    this.showTip(e,this.x(hz),`<strong>${hz.toFixed(1)} Hz${gain}${q}${f?.xo?' · Fixed':''}</strong>${rows.join('')}`)
+    const weight=this.band?.weight && hz>=this.band.range[0] && hz<=this.band.range[1]?
+      ' · Weight '+Math.round(100*this.band.weight(hz))+'%':''
+    this.showTip(e,this.x(hz),`<strong>${hz.toFixed(1)} Hz${gain}${q}${weight}${f?.xo?' · Fixed':''}</strong>${rows.join('')}`)
   }
   showTip(e,x,html) {
     const px=e.offsetX,py=e.offsetY,box=this.readout
@@ -214,9 +216,9 @@ export class Plot {
     box.style.top=clamp(py+12,0,this.canvas.clientHeight-box.offsetHeight)+'px'
   }
 
-  update(series,filters,selected,color,scale,profile,time,band) {
+  update(series,filters,selected,color,scale,time,band) {
     if (this.time && this.time!==time) this.time.cancelGesture()
-    Object.assign(this,{series,filters:filters??[],editable:!!filters,selected,color,scale,profile,time,band})
+    Object.assign(this,{series,filters:filters??[],editable:!!filters,selected,color,scale,time,band})
     this.hide()
     this.draw()
   }
@@ -273,11 +275,21 @@ export class Plot {
       ctx.rect(left,t,w,height)
       ctx.clip()
       if (this.band) {
-        const [from,to]=this.band.map(x)
+        const [from,to]=this.band.range.map(x)
         ctx.fillStyle='#4be1c40a'
         ctx.fillRect(from,t,to-from,height)
         ctx.fillStyle='#4be1c46b'
         for (const px of [from,to]) ctx.fillRect(px,t,1,height)
+        if (this.band.weight) {
+          ctx.fillStyle='#ffae60'
+          for (let px=Math.ceil(from);px<to;px++) {
+            const weight=this.band.weight(20*1000**((px-left)/w))
+            if (weight===1) continue
+            ctx.globalAlpha=.28*(1-weight)
+            ctx.fillRect(px,t,1,height)
+          }
+          ctx.globalAlpha=1
+        }
       }
       series.forEach((s,j)=>{
         if (isPhase && s.noPhase) return

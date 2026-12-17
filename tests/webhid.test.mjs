@@ -6,9 +6,10 @@ import { HidSession, checkInterface, hidSupport } from '../src/webhid.mjs'
 import { monitor, devicePanel } from '../src/monitor.mjs'
 import { deviceSummary } from '../src/device-setup.mjs'
 import { projectSetup, deviceValues } from '../src/drivers/fusion-settings.mjs'
-import { compareSettings, comparisons, livePatch, newFromDevice, syncPlan } from '../src/sync.mjs'
-import { createProject, readProject } from '../src/project.mjs'
-import { limiter as limiterMath, editLimiter, coefficientWord } from '../src/drivers/fusion.mjs'
+import { compareSettings, comparisons, pendingRows, changedKeys, transferSelection, newFromDevice, syncPlan } from '../src/sync.mjs'
+import { createProject, readProject, newFilter, applyCrossover } from '../src/project.mjs'
+import { newCrossover } from '../src/crossover.mjs'
+import { limiter as limiterMath, editLimiter, coefficientWord, commonEQBytes, coefficientBytes } from '../src/drivers/fusion.mjs'
 import { limiter } from '../src/limiter.mjs'
 import { resumeDevices } from '../src/devices.mjs'
 import { rememberTab, restoredTab, storeProject } from '../src/storage.mjs'
@@ -143,7 +144,6 @@ test('FA503 keeps all limiter words separate from driver ratings and only edits 
   assert.equal(config.outputs[0].release*2**24,0x00fffcb9)
   assert.deepEqual(s.limiters.slice(1),config.outputs.slice(1))
   assert.deepEqual(readProject(JSON.stringify(p)),p)
-  assert.deepEqual(livePatch(next.modules[0],m,link.state),{})
   assert.equal(d.writes.length,0)
 })
 
@@ -671,6 +671,7 @@ class SystemBoard extends ControlBoard {
     c.set(p.subarray(10,12),10)
     c.set(p.subarray(13,18),13)
     c.set(p.subarray(20,62),20)
+    id[13]=p[10]
     id[14]=p[13]
     id[5]=([3,4].includes(p[10])?1:2)+p[13]
     this.reply(c)
@@ -747,7 +748,7 @@ test('hardware refuses unsupported targets, serial mismatches, raw writes, inval
   assert.ok(await link.connect(new HID(d)))
   assert.equal(await link.configure({moduleCode:9,third:true,stereo:false,fanEnabled:true}),false)
   for (const patch of [{moduleCode:0},{moduleCode:10},{moduleCode:'1'},{third:1},{stereo:1},{fanEnabled:0},
-    {amp:6},{product:'fake'},{temperatureSetpoint:1},{outputs:[]},{packet:[102,1]},{standby:12}])
+    {amp:0},{amp:4},{product:'fake'},{temperatureSetpoint:1},{outputs:[]},{packet:[102,1]},{standby:12}])
     await assert.rejects(link.configure(patch))
   await assert.rejects(link.configure({third:false},link.state,'OTHER'),/serial/)
   d.data.configuration[14]=0
@@ -829,6 +830,313 @@ test('failed 66 verification, missing echo and removal never retry, roll back or
   }
 })
 
+class BankBoard extends SystemBoard {
+  memory=new Uint8Array(0x2000)
+  mixer=new Uint8Array(36)
+  operations=[]
+  constructor() {
+    super()
+    for (let pi=0;pi<3;pi++) {
+      this.memory.set(commonEQBytes({filters:[]}),0xb00+pi*256)
+      for (let n=0;n<3;n++) {
+        const address=0xe00+pi*0x600+n*512
+        this.memory.set(coefficientBytes({filters:[]},15),address+4)
+        this.memory.fill(0x5a,address+304,address+512)
+      }
+    }
+  }
+  async sendReport(id,p) {
+    if (![0x64,0x65,0x67,8].includes(p[0]) || p[0]===0x65 && p[3]===1) return super.sendReport(id,p)
+    const r=new Uint8Array(64),at=p[2]+256*p[3]
+    if (p[0]===0x65) {
+      assert.equal(p[1],32)
+      if (this.dataBytes) this.operations.push('read '+at)
+      r.set([0x65,32,...this.memory.slice(at,at+32)])
+      if (this.corrupt && this.dataBytes) r[2]^=1
+    } else if (p[0]===0x67) {
+      if (p[1]) {
+        this.operations.push('mixer')
+        this.mixer.set(p.slice(2,38))
+      }
+      r.set([0x67,this.mixer[0],...this.mixer])
+    } else if (p[0]===8 || p[1]===3) {
+      assert.equal(p[1],p[0]===8?2:3)
+      this.operations.push(p[0]===8?'reload channels':'reload EQ')
+      r.set([p[0],p[0]===8?1:0x55])
+    } else {
+      switch (p[1]) {
+        case 0:
+          this.address=at
+          this.dataBytes=[]
+          this.operations.push('begin '+at)
+          break
+        case 1:
+          assert.equal(p[2],32)
+          this.dataBytes.push(...p.slice(3,35))
+          break
+        case 2:
+          assert.equal(this.dataBytes.length,128)
+          assert.equal(p[2],0)
+          this.operations.push('commit')
+          this.memory.set(this.dataBytes,this.address)
+          break
+        default: assert.fail('Unexpected EEPROM action')
+      }
+      r.set([0x64,Number(p[1]===1 && this.dataBytes.length===128),this.address,this.address>>8])
+    }
+    this.reply(r)
+  }
+}
+
+async function pairedBoard(t,d=new BankBoard()) {
+  const link=session(t),p=createProject({outputs:3})
+  assert.ok(await link.connect(new HID(d),undefined,{banks:true}),link.error)
+  newFromDevice(p,0,link.state)
+  const compare=comparisons(p.modules[0],{...link.state,serial:''})
+  const rows=()=>compare(p.modules[0],link.state,p)
+  link.changed=kind=>{ if (kind==='snapshot') rows() }
+  const pending=()=>Object.fromEntries(pendingRows(rows()).map(r=>[r.key,'write']))
+  const send=(choices=pending())=>transferSelection(link,p,0,structuredClone(link.state),choices,[])
+  rows()
+  return {d,link,p,rows,pending,send}
+}
+
+test('Common EQ verifies both halves, refuses stale data and leaves an inactive preset inactive',async t=>{
+  const {p,link,d,pending,send}=await pairedBoard(t)
+  const path=p.presets[1].banks[0].paths[0]
+  path.filters=[newFilter('PK',1000,-37,60)]
+  assert.deepEqual(pending(),{p2c0s1:'write'})
+  await assert.rejects(link.writeBanks({p2c0:commonEQBytes(path)},link.state.banks,'OTHER'),/serial/)
+  d.memory[0xc00+201]^=1
+  await assert.rejects(send(),/changed on the device/)
+  assert.deepEqual(d.operations,[])
+  assert.deepEqual(pending(),{})
+  d.memory[0xc00+201]^=1
+  assert.ok(await link.refresh(true))
+  await send()
+  assert.deepEqual(d.operations,[
+    'begin 3072','commit','read 3072','read 3104','read 3136','read 3168',
+    'begin 3200','commit','read 3200','read 3232','read 3264','read 3296',
+  ])
+  assert.deepEqual(d.memory.slice(0xc00,0xd00),commonEQBytes(path))
+  assert.equal(link.state.status.preset,1)
+  assert.equal(link.unverified,false)
+  assert.deepEqual(pending(),{})
+})
+
+test('Common EQ stops on the first readback mismatch without retrying',async t=>{
+  const {d,link,p,send}=await pairedBoard(t)
+  d.corrupt=true
+  p.presets[2].banks[0].paths[0].filters=[newFilter('PK',1000,-2)]
+  await assert.rejects(send(),/unverified.*EEPROM readback/)
+  assert.deepEqual(d.operations,['begin 3328','commit','read 3328'])
+  assert.ok(link.closed && link.unverified)
+})
+
+test('Level, polarity, delay, EQ active and filter gestures share a verified apply',async t=>{
+  const {p,link,d,pending,send,rows}=await pairedBoard(t)
+  assert.ok(rows().every(r=>r.kind==='equal'))
+  const {paths}=p.presets[0].banks[0]
+  paths[0].bypass=false
+  paths[0].filters=[newFilter('LS',125.25,-3.3,1)]
+  paths[2].filters=[newFilter('HP',800),{...newFilter('PK',1500,2),slot:15}]
+  Object.assign(paths[2],{trim:-5,inverted:true,delay:1.027})
+  assert.deepEqual(Object.keys(pending()),['eq1','p1c0s1','p1c2delay','p1c2s1','p1c2s15'])
+  const original=d.memory.slice()
+  await send()
+  assert.deepEqual(d.operations.filter(op=>op.startsWith('reload')),['reload channels','reload EQ'])
+  assert.equal(d.data.status[12],17)
+  assert.equal(d.data.status[13],1)
+  assert.equal(d.data.status[23],0)
+  assert.equal(new DataView(d.memory.buffer).getUint16(0x1000,true),96)
+  assert.deepEqual(d.memory.slice(0x1004,0x1004+300),coefficientBytes(paths[2],15))
+  assert.deepEqual(d.memory.slice(0x1000+304),original.slice(0x1000+304))
+  assert.deepEqual(d.memory.slice(0xc00,0x1000),original.slice(0xc00,0x1000))
+  assert.ok(rows().every(r=>r.kind==='equal'))
+  const other=createProject({outputs:3})
+  newFromDevice(other,0,link.state)
+  const read=other.presets[0].banks[0].paths
+  assert.equal(read[0].filters[0].type,'LS')
+  assert.equal(read[2].filters[0].type,'BQ')
+  assert.equal(read[2].trim,0)
+  assert.equal(read[2].inverted,false)
+  assert.deepEqual(coefficientBytes(read[2],15),coefficientBytes(paths[2],15))
+  assert.equal(read[2].delay,96*1000/93750)
+  readProject(JSON.stringify(other))
+})
+
+test('Mixed EQ directions preserve untouched rows, linked project parameters and other speakers',async t=>{
+  const {p,link,d,send,rows}=await pairedBoard(t)
+  const preset=p.presets[0],a=preset.banks[0].paths[0],b=preset.banks[1].paths[0]
+  a.filters=[newFilter('PK',842.416,3.45678,1.12345)]
+  b.filters=structuredClone(a.filters).map(f=>({...newFilter(),frequency:f.frequency}))
+  preset.links.push({field:'frequency',ids:[a.filters[0].id,b.filters[0].id]})
+  await send()
+  rows()
+  const original=structuredClone(p)
+  const foreign={filters:[...a.filters,{...newFilter('HS',8000,2,1.2),slot:4}]}
+  d.memory.set(commonEQBytes(foreign),0xb00)
+  a.filters.push({...newFilter('LS',500,4,0.8),slot:8})
+  assert.ok(await link.refresh(true))
+  assert.equal(rows().find(r=>r.key==='p1c0s4').kind,'device')
+  const {next}=await send({p1c0s4:'read',p1c0s8:'write'})
+  const result=next.presets[0].banks[0].paths[0]
+  assert.deepEqual(result.filters[0],{...original.presets[0].banks[0].paths[0].filters[0],slot:1})
+  assert.deepEqual(next.presets[0].links,preset.links)
+  assert.deepEqual(next.presets[0].banks[1],original.presets[0].banks[1])
+  assert.deepEqual(commonEQBytes(result),d.memory.slice(0xb00,0xc00))
+  assert.equal(result.filters[1].type,'HS')
+  assert.equal(a.filters.length,2)
+})
+
+test('Importing a changed fixed row detaches its split and keeps the remaining LR4 stage',async t=>{
+  const {p,link,d,send,rows}=await pairedBoard(t)
+  applyCrossover(p,0,[0,1],newCrossover([800,2000]))
+  await send()
+  rows()
+  const offset=0xe00+4+14*20
+  d.memory.set(coefficientBytes({filters:[]},1),offset)
+  assert.ok(await link.refresh(true))
+  const {next,warnings}=await send({p1c1s15:'read'})
+  assert.match(warnings.join(' '),/manual filters/)
+  const [a,b]=next.presets[0].banks
+  assert.ok(!a.xo && b.xo)
+  for (const [i,path] of a.paths.entries()) if (i)
+    assert.deepEqual(coefficientBytes(path,15),link.state.banks['p1c'+i].slice(4,304))
+})
+
+test('Limiter writes change selected physical words only, and protect fresh changes',async t=>{
+  const {p,d,link,send}=await pairedBoard(t)
+  const l=p.modules[0].system.limiters[1]
+  l.attack=.97
+  l.ohms=8
+  const expected=d.data.configuration.slice(20,62)
+  new DataView(expected.buffer).setInt32(16,coefficientWord(.97),true)
+  expected[37]=80
+  await send()
+  assert.deepEqual(d.data.configuration.slice(20,62),expected)
+  l.threshold=3
+  d.data.configuration[24]^=1
+  await assert.rejects(send(),/Limiter changed/)
+  assert.equal(d.writes.length,1)
+  assert.ok(!link.closed)
+})
+
+test('Mixer, global digital route and preset inputs keep untouched bytes and control flags',async t=>{
+  const d=new BankBoard()
+  d.data.configuration[11]=1
+  d.data.configuration[14]|=128
+  d.data.status[12]=0xb5
+  d.data.status[13]=0x84
+  d.data.status[14]=0x24
+  d.mixer[17]=1
+  const {p,send,rows,link}=await pairedBoard(t,d)
+  const b=p.presets[1].banks[0]
+  for (const pr of p.presets) pr.banks[0].source='User mixer'
+  b.input='Bluetooth'
+  b.mix[2]=[-.1,.4]
+  await send()
+  assert.equal(d.data.status[11],3)
+  assert.deepEqual([...d.data.status.slice(12,15)],[0xb5,0x87,0x24])
+  assert.equal(d.mixer[17],1)
+  assert.deepEqual([...d.mixer.slice(20,24)],[230,255,102,0])
+  assert.ok(rows().every(r=>r.kind==='equal'))
+  const other=createProject({outputs:3})
+  newFromDevice(other,0,link.state)
+  assert.deepEqual(other.presets[1].banks[0].mix[2],[-26/256,102/256])
+  assert.equal(other.presets[2].banks[0].source,'User mixer')
+})
+
+test('Opening the stereo gate reloads the stored weights before restoring a cached mixer route',async t=>{
+  const d=new BankBoard()
+  d.data.status[11]=3
+  d.mixer[1]=1
+  const {p,send,link}=await pairedBoard(t,d)
+  Object.assign(p.modules[0].system,{oem:true,stereo:true})
+  const original=d.mixer.slice()
+  await send({oem:'write',stereo:'write'})
+  assert.deepEqual(d.writes.map(packet=>[packet[0],packet[11]]),[[5,4],[0x66,1],[5,3]])
+  assert.deepEqual(d.operations,['mixer'])
+  assert.deepEqual(d.mixer,original)
+  assert.equal(link.state.status.route,3)
+})
+
+test('A bypassed common filter retains its editor settings. Inexact active metadata falls back to DSP words',async t=>{
+  const {p,link,send}=await pairedBoard(t)
+  const path=p.presets[2].banks[0].paths[0]
+  path.filters=[{...newFilter('LS',95,-4.5,.75),enabled:false},newFilter('PK',1502.25,-37,60)]
+  await send()
+  const next=createProject({outputs:3})
+  newFromDevice(next,0,link.state)
+  const imported=next.presets[2].banks[0].paths[0]
+  assert.equal(imported.filters[0].enabled,false)
+  assert.equal(imported.filters[0].type,'LS')
+  assert.equal(imported.filters[0].gain,-4.5)
+  assert.equal(imported.filters[1].type,'BQ')
+  assert.deepEqual(coefficientBytes(imported,9),coefficientBytes(path,9))
+  assert.ok(compareSettings(next.modules[0],link.state,{},next).every(r=>r.kind==='equal'))
+})
+
+test('An xx1 routes its second path to CH3 for both import and write',async t=>{
+  const d=new BankBoard()
+  d.data.identity[13]=d.data.configuration[10]=4
+  d.data.identity[5]=2
+  d.data.configuration[11]=7
+  const {p,link,send}=await pairedBoard(t,d)
+  const path=p.presets[2].banks[0].paths[2]
+  Object.assign(path,{trim:-3,inverted:true,delay:1})
+  await send()
+  assert.equal(link.state.banks.p3c2,undefined)
+  assert.equal(d.operations[0],'begin '+0x1e00)
+  assert.deepEqual(d.memory.slice(0x1e04,0x1e04+300),coefficientBytes(path,15))
+  const next=createProject()
+  newFromDevice(next,0,link.state)
+  const imported=next.presets[2].banks[0].paths[2]
+  assert.ok(imported.inverted && Math.abs(imported.trim+3)<1e-5)
+  assert.equal(imported.delay,94*1000/93750)
+  assert.deepEqual(coefficientBytes(imported,15),coefficientBytes(path,15))
+})
+
+test('An external filter edit between compare and import cancels the transfer before any write',async t=>{
+  const {d,link,p,send}=await pairedBoard(t)
+  const original=structuredClone(p)
+  d.memory.set(coefficientBytes({filters:[newFilter('PK',250,-3)]},1),0xe04)
+  await link.refresh(true)
+  d.memory[0xe04]^=1
+  p.modules[0].system.standby=20
+  await assert.rejects(send({p1c1s1:'read',standby:'write'}),/changed on the device/)
+  assert.deepEqual(p.presets,original.presets)
+  assert.deepEqual(d.writes,[])
+})
+
+test('Initial differences and uncommitted previews cannot establish a quick-write baseline',async t=>{
+  const d=new BankBoard(),link=session(t),p=createProject({outputs:3})
+  await link.connect(new HID(d),undefined,{banks:true})
+  const compare=comparisons(p.modules[0],{...link.state,serial:''})
+  const rows=()=>compare(p.modules[0],link.state,p)
+  assert.deepEqual(pendingRows(rows()),[])
+  const preview=structuredClone(p)
+  preview.modules[0].system.master=-40
+  compare(preview.modules[0],link.state,preview,false)
+  p.modules[0].system.master=-1
+  p.presets[0].banks[0].paths[1].delay=2
+  assert.deepEqual(pendingRows(rows()).map(r=>r.key),['p1c1delay'])
+  assert.deepEqual(d.writes,[])
+  assert.deepEqual(d.operations,[])
+})
+
+test('Amplifier and bridge settings require individual selection and verify both control blocks',async t=>{
+  const {d,p,link,send,pending,rows}=await pairedBoard(t)
+  const original=d.data.configuration.slice(20,62)
+  Object.assign(p.modules[0].system,{amp:6,bridged:true})
+  assert.deepEqual(pending(),{})
+  await send({amp:'write',bridged:'write'})
+  assert.equal(link.state.identity.amp,6)
+  assert.equal(link.state.status.bridged,true)
+  assert.deepEqual(d.data.configuration.slice(20,62),original)
+  assert.ok(rows().every(r=>r.kind==='equal'))
+})
+
 test('limiter sync compares device words without changing the project coefficients',async t=>{
   const link=session(t),p=createProject({outputs:3}),m=p.modules[0]
   assert.ok(await link.connect(new HID(new SystemBoard())))
@@ -885,7 +1193,7 @@ test('sync stages mixed directions without a write, preserves other modules and 
   const sent=[]
   assert.equal(plan.writeCount,2)
   await driverFor(p.modules[0].profile).settings.write(link,plan,state,state.serial,sent)
-  assert.match(sent[0],/Power readback matched/)
+  assert.match(sent[0],/Control settings verified/)
   assert.match(sent[1],/Hardware readback matched/)
   const rows=compareSettings(plan.next.modules[0],link.state)
   for (const key of ['stereo','outputs','detect','standby']) assert.equal(rows.find(r=>r.key===key).kind,'equal')
@@ -926,7 +1234,7 @@ test('xx1 keeps physical output 3 distinct from the second output on an xx2',asy
 })
 
 test('import, save, reload and serial reconnect keep the correct speaker, three outputs and limiter words',async t=>{
-  const d=new SystemBoard(),link=session(t),p=createProject()
+  const d=new BankBoard(),link=session(t),p=createProject()
   assert.ok(await link.connect(new HID(d)))
   const m=p.modules[1],state=link.state
   m.system.serial=state.serial
@@ -941,7 +1249,7 @@ test('import, save, reload and serial reconnect keep the correct speaker, three 
   assert.deepEqual(s.limiters,state.config.outputs)
   assert.ok(plan.next.presets.every(pr=>pr.banks[1].paths.length===4))
   assert.ok(rows.filter(r=>r.group==='profile').every(r=>!r.canWrite))
-  assert.throws(()=>syncPlan(p,1,state,{limiter1:'write'}),/Import/)
+  assert.throws(()=>syncPlan(p,1,state,{limiter1:'write'}),/amplifier/)
   const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}
   const view={module:m.id,pi:1,ci:3,page:'system',connections:[{id:m.id,serial:s.serial}]}
   storeProject(storage,'My pair',plan.next)
@@ -962,7 +1270,7 @@ test('import, save, reload and serial reconnect keep the correct speaker, three 
 })
 
 test('reload restores only the still-connected speaker when both boards remain on USB',async t=>{
-  const p=createProject(),left=new Board(),right=new Board(),hid=new HID()
+  const p=createProject(),left=new BankBoard(),right=new BankBoard(),hid=new HID()
   p.modules[0].system.serial='TEST-ONLY-123'
   p.modules[1].system.serial='TEST-ONLY-456'
   right.data.serial.set(text(p.modules[1].system.serial),2)
@@ -986,7 +1294,7 @@ test('reconnect rejects a swapped board, ambiguous serials and incompatible inte
     m.system.serial=i?'OTHER':'TEST-ONLY-123'
     return {id:m.id,serial:m.system.serial}
   })
-  const a=new Board(),b=new Board(),other=new Board()
+  const a=new BankBoard(),b=new BankBoard(),other=new Board()
   other.collections=[descriptor(32)]
   const resume=async(devices,ids)=>{
     const hid=new HID()
@@ -1064,18 +1372,22 @@ test('limiter comparison notices a one-word change, preserves other banks and fl
   assert.equal(d.writes.length,0)
 })
 
-test('Live sends only newly committed power changes and refuses pre-existing divergence',async t=>{
-  const d=new SystemBoard(),link=session(t),p=createProject({outputs:3})
-  assert.ok(await link.connect(new HID(d)))
-  const state=link.state
-  newFromDevice(p,0,state)
-  const m=p.modules[0],after=structuredClone(m)
-  Object.assign(after.system,{last:true,standby:16,softclip:true,stereo:true,fanEnabled:false,master:-3})
-  assert.deepEqual(livePatch(m,after,state),{startupCdb:null,standby:16})
+test('Live sends committed matched edits, skips hardware, and leaves external edits for review',async t=>{
+  const {p,rows,d,send}=await pairedBoard(t)
+  const before=rows()
+  Object.assign(p.modules[0].system,{last:true,standby:16,softclip:true,stereo:true,fanEnabled:false,master:-41})
+  p.presets[0].banks[0].paths[1].delay=2
+  const keys=new Set(changedKeys(before,rows()))
+  const live=()=>pendingRows(rows(),keys).map(r=>r.key)
+  assert.deepEqual(live(),['startupCdb','standby','volumeCdb','p1c1delay'])
   d.data.status[8]=18
   d.reply(d.data.status)
-  assert.throws(()=>livePatch(m,after,state),/differ/)
-  assert.equal(d.writes.length,0)
+  assert.equal(rows().find(r=>r.key==='standby').kind,'conflict')
+  assert.ok(!live().includes('standby'))
+  await send(Object.fromEntries(live().map(k=>[k,'write'])))
+  assert.equal(d.data.status[8],18)
+  assert.equal(d.writes.length,1)
+  assert.equal(d.data.configuration[14],1)
 })
 
 test('read-only sessions and missing stock codes cannot produce a sync write',async t=>{

@@ -75,8 +75,9 @@ export function design({ type, frequency, gain, q, coefficients, enabled }, rate
   }
 }
 
-// Strict Jury inequalities for z² + a1·z + a2.
-export const stable = ([,,,a1,a2]) => Math.abs(a2) < 1 && 1 + a2 > Math.abs(a1)
+// Strict Jury inequalities for both poles inside |z| < radius.
+export const stable = ([,,,a1,a2],radius=1) =>
+  Math.abs(a2) < radius*radius && radius*radius + a2 > radius*Math.abs(a1)
 
 export function validateBiquad(row) {
   if (!Array.isArray(row) || row.length !== 5 || !Array.from(row).every(Number.isFinite))
@@ -136,17 +137,19 @@ export const magnitude = ([x,y]) => 20 * Math.log10(Math.max(1e-12, Math.hypot(x
 export const phase = ([x,y]) => Math.atan2(y,x) * 360 / TAU
 
 // Half-height width in samples. Stop at data gaps and renormalise at each edge.
-export function hannAverage(radius) {
+export function hannAverage(radius,confidence) {
   const weights=Float64Array.from({length:radius},(_,i)=>(1+Math.cos(Math.PI*i/radius))/2)
   return (db,center)=>{
-    let total=db[center],weight=1
-    if (total==null) return null
+    let weight=confidence?.[center]??1
+    if (db[center]==null || !weight) return null
+    let total=db[center]*weight
     for (const side of [-1,1]) {
       for (let j=1;j<radius;j++) {
         const value=db[center+side*j]
         if (value==null) break
-        total+=weights[j]*value
-        weight+=weights[j]
+        const w=weights[j]*(confidence?.[center+side*j]??1)
+        total+=w*value
+        weight+=w
       }
     }
     return total/weight

@@ -156,7 +156,7 @@ export function assignDevice(link,{editor,storage,mi,reset,attach,discard,online
     f.project.disabled=f.project.parentNode.hidden=r!=='new'
     if (dirty) f.discard.parentNode.hidden=!leaving
     form.querySelector('.assignment-note').textContent=(leaving?'The other modules will disconnect. ':'')+
-      (add?'Start with flat EQ and available system settings from this board.':'Keep the project settings and compare them with this board.')
+      (add?'Import supported settings and presets from this board.':'Keep the project settings and compare them with this board.')
     form.querySelector('.primary').textContent=r==='new'?'Create & connect':leaving?'Open & connect':r==='add'?'Add & connect':'Connect'
   }
   f.role.oninput()

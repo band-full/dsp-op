@@ -87,9 +87,9 @@ function copySystem(a,b,channels,{power,limiters},changes) {
 function copyRouting(src,dst,channels,note) {
   const mix=structuredClone(dst.mix)
   for (const [i,c] of channels) mix[c-1]=[...src.mix[i-1]]
-  if (src.source!==dst.source || src.input!==dst.input || !identical(dst.mix,mix)) {
-    Object.assign(dst,{source:src.source,input:src.input,mix})
-    note(src.input+' · '+src.source)
+  if (src.input!==dst.input || !identical(dst.mix,mix)) {
+    Object.assign(dst,{input:src.input,mix})
+    note(src.input+' · '+dst.source)
   }
 }
 
@@ -119,10 +119,21 @@ export function copySettings(p,from,to,options) {
   const profile=profileFor(a)
   const channels=mapping.flatMap((src,i)=>src?[[src,i+1]]:[])
   copySystem(a,next.modules[to],channels,options,changes)
+  if (routing && presets.length) {
+    const route=next.presets[presets[0]].banks[from].source
+    if (next.presets.some(pr=>pr.banks[to].source!==route)) {
+      for (const pr of next.presets) pr.banks[to].source=route
+      changes.push('Digital route · all presets · '+route)
+    }
+  }
   for (const pi of presets) {
     const preset=next.presets[pi],src=preset.banks[from],dst=preset.banks[to]
     const note=label=>changes.push(`P${pi+1} · ${label}`)
     if (routing) copyRouting(src,dst,channels,note)
+    if (common && !!src.paths[0].bypass!==!!dst.paths[0].bypass) {
+      dst.paths[0].bypass=!!src.paths[0].bypass
+      note('Common EQ '+(dst.paths[0].bypass?'bypassed':'enabled'))
+    }
     const split=crossover && !identical(src.xo,dst.xo)
     if (split) applyCrossover(next,pi,[to],null)
     for (const [i,c] of [[0,0],...channels]) {
