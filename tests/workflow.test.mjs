@@ -657,22 +657,20 @@ test('extended xx1 exposes the CH3 limiter and validates the load',()=>{
   }
 })
 
-test('mode gating, signed mixer, master gain, limiter constraints and output parking',()=>{
+test('mode gating, signed mixer, limiter constraints and output parking',()=>{
   const p=blank(),m=p.modules[0],b=bank(p)
   b.source='User mixer'
   assert.throws(()=>validate(p),/mixer/)
-  Object.assign(m.system,{oem:true,stereo:true,master:-6,serial:'local ref'})
+  Object.assign(m.system,{oem:true,stereo:true,serial:'local ref'})
   b.mix[0]=[.1,-.1]
   assert.equal(mixWord(.1),25/256)
   assert.equal(mixWord(-.1),-26/256)
   assert.equal(mixWord(.5-2**-30),127/256)
   assert.equal(mixWord(-.5-2**-30),-129/256)
-  near(routeGain(m,b,1,'right'),-26/256*10**(-6/20),1e-14)
-  near(routeGain(m,b,1,'right',false),-.1*10**(-6/20),1e-14)
+  assert.equal(routeGain(m,b,1,'right'),-26/256)
+  assert.equal(routeGain(m,b,1,'right',false),-.1)
   assert.deepEqual(b.mix[0],[.1,-.1])
   assert.equal(routeGain(m,b,2,'eq'),1)
-  m.system.mute=true
-  assert.equal(routeGain(m,b,1,'right'),0)
   setOutputs(p,0,2,3)
   b.paths[3].delay=11
   setOutputs(p,0,2,2)

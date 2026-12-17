@@ -34,14 +34,14 @@ export function supportsOutputs(profile,native,channels) {
 export function validateSystem(module,profile) {
   const s=module.system
   if (module.subwoofer!==undefined && typeof module.subwoofer!=='boolean' || !s || typeof s.serial!=='string' || s.serial.length>64 ||
-    ['mute','softclip','detect',...Object.keys(profile.mixerRequires)].some(k=>typeof s[k]!=='boolean') ||
+    ['softclip','detect',...Object.keys(profile.mixerRequires)].some(k=>typeof s[k]!=='boolean') ||
     !supportsOutputs(profile,s.native,s.channels) || s.channels>module.outputs.length ||
     ['last','wakeOnLine','fanEnabled'].some(k=>s[k]!==undefined && typeof s[k]!=='boolean') ||
     (s.standbyMode!==undefined && (!Number.isInteger(s.standbyMode) || !profile.standbyModes[s.standbyMode])))
     throw new Error('Check the module identity, output count and routing options.')
-  if (![s.master,s.startup].every(n=>within(n,...profile.volume)) ||
+  if (!within(s.startup,...profile.volume) ||
     !Number.isInteger(s.standby) || s.standby<profile.standby[0] || s.standby>profile.standby[1])
-    throw new Error(`Levels must be within ${profile.volume.join(' to ')} dB and standby within ${profile.standby.join('–')} minutes.`)
+    throw new Error(`Start-up volume must be within ${profile.volume.join(' to ')} dB and standby within ${profile.standby.join('–')} minutes.`)
   if (!driverFor(profile.id).dsp.validLimiter(s)) throw new Error('Limiter settings require a supported amplifier, load and valid coefficients.')
 }
 
@@ -55,16 +55,12 @@ export function validateRouting(module,bank,profile) {
     throw new Error('Mixer weights must be between −1 and +1.')
 }
 
-// A unit test signal can feed L, R or both. Normalised EQ view ignores listening volume.
+// A unit test signal can feed L, R or both. The EQ view bypasses routing.
 export function routeGain(module,bank,channel,signal,preview=true) {
-  if (signal==='eq') return 1
-  const {master,mute}=module.system
-  if (mute) return 0
+  if (signal==='eq' || profileFor(module).analogInputs.includes(bank.input)) return 1
   let pair=bank.source==='User mixer' ? bank.mix[channel-1] : stereoPair(bank.source)
   if (preview) pair=pair.map(driverFor(module.profile).dsp.mixWord)
-  const weight=profileFor(module).analogInputs.includes(bank.input) ? 1 :
-    signal==='left' ? pair[0] : signal==='right' ? pair[1] : pair[0]+pair[1]
-  return weight*10**(master/20)
+  return signal==='left' ? pair[0] : signal==='right' ? pair[1] : pair[0]+pair[1]
 }
 
 export function resetMixer(project,index,warnings) {

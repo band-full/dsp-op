@@ -554,7 +554,7 @@ function activate(action,b) {
   const {p,path,bank}=snapshot()
   const {id,key}=b.dataset,i=Number(b.dataset.i),n=Number(b.dataset.n)
   switch(action) {
-    case 'device': case 'monitor': case 'sync': case 'live':
+    case 'device': case 'monitor': case 'sync': case 'mute':
     case 'usb-setup': case 'send-edits': case 'usb-disconnect': case 'usb-refresh': case 'usb-log':
       usb.action(action,b)
       break
@@ -620,7 +620,6 @@ function activate(action,b) {
     case 'invert':
       change(next=>setValue(next.presets[pi],id,'inverted',!bank.paths.find(x=>x.id===id).inverted))
       break
-    case 'mute': change(next=>next.modules[mi].system.mute=!next.modules[mi].system.mute); break
     case 'select': selectSlot(n); break
     case 'filter-link': selectSlot(n); linkDialog(filterAt(path,n).id); break
     case 'type': selectSlot(n); typeMenu(b,snapshot()); break
@@ -653,13 +652,13 @@ function activate(action,b) {
 
 const pending=()=>$('#config,#auto-eq')?.dataset.dirty
 const previewActions=new Set(['legend','design','menu-project','menu-module','revert',
-  'monitor','usb-disconnect','usb-refresh','usb-log','usb-apply','usb-preset','usb-reset'])
+  'monitor','mute','usb-disconnect','usb-refresh','usb-log','usb-apply','usb-preset','usb-reset'])
 function run(action,b) {
   if (action==='send-edits' && $('#config')?.dataset.dirty) {
     if ($('#config .commit .primary').disabled) return notify('Check the highlighted values.',true)
     $('#config').requestSubmit()
   }
-  if (pending() && !previewActions.has(action) && !(action==='live' && b.getAttribute('aria-pressed')==='true')) {
+  if (pending() && !previewActions.has(action)) {
     notify('Apply or discard the preview first.',true)
     return
   }
@@ -688,7 +687,6 @@ function numberEdit(input,commit) {
   const ctx=snapshot(next),v=input.valueAsNumber
   try {
     if (n) editSlot(ctx,+n,key,v)
-    else if (id==='master') ctx.mod.system.master=v
     else setValue(ctx.preset,id,key,v)
     if (commit) { editor.commit(next); dirty() }
     else { validate(next,false); usb.edited(next) }

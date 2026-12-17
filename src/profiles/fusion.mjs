@@ -32,9 +32,9 @@ export default Object.freeze({
   digitalRoutes, sources:[...digitalRoutes,'Analog'],
   mixerRequires:{oem:'OEM module',stereo:'StereoDSP'},
   signals:{eq:'EQ · unity input',left:'Left input',right:'Right input',both:'L = R · routed'},
-  volume:[-96,18], standby:[1,255], standbyModes:['Off','Low power'],
+  volume:[-96,18], volumeMayUnmute:true, standby:[1,255], standbyModes:['Off','Low power'],
   systemDefaults:{
-    oem:false, stereo:false, master:0, mute:false, startup:-40, last:false, standby:20,
+    oem:false, stereo:false, startup:-40, last:false, standby:20,
     detect:true, softclip:true, standbyMode:0, wakeOnLine:false, amp:0, bridged:false,
   },
   copyOptions:{limiters:'Limiter & softclip',power:'Power'},

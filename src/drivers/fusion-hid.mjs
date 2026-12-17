@@ -187,7 +187,7 @@ const integer=(n,min,max)=>Number.isInteger(n) && n>=min && n<=max
 export function controlProblem({identity,status},base,patch) {
   const preset=Object.hasOwn(patch,'preset')?patch.preset:base.preset
   if (!integer(preset,1,fusion.presets)) return 'Select preset 1, 2 or 3.'
-  if (base.preset!==status.preset) return 'The device preset changed. Reset and review the current settings.'
+  if (base.preset!==status.preset) return 'The device preset changed. Review the current settings.'
   const old=controlValues(base,preset),now=controlValues(status,preset)
   if (!validVolume(now.volumeCdb) || status.presets.some(p=>!integer(p.code,0,inputs.length-1)))
     return 'Unrecognised volume or input on the device. Cannot apply settings.'
@@ -214,7 +214,7 @@ export function controlProblem({identity,status},base,patch) {
         startupCdb:'Start-up volume',standby:'Standby delay',standbyMode:'Standby mode',detect:'Signal detection',
         wakeOnLine:'Wake on line',softclip:'Softclip',route:'Digital route',bridged:'Bridge mode'})[key]??
         (key.startsWith('ch')?key.toUpperCase()+' mute':'P'+key.at(-1)+(key.startsWith('eq')?' Common EQ':' input'))
-      return field+' changed on the device. Reset and review the current settings.'
+      return field+' changed on the device. Review the current settings.'
     }
   }
   return ''
@@ -419,11 +419,11 @@ function writeBanks({current,state},base,patch) {
     }
     const status=parseStatus(await exchange('status'))
     const active=written.filter(b=>b.preset===status.preset)
+    // The channel loader continues into Common EQ on its own.
     if (active.some(b=>b.ch)) {
       const reply=await exchange('preset-reload',report(8,2))
       check(reply[1]===1,'Preset reload request rejected.')
-    }
-    if (active.some(b=>!b.ch)) await exchange('eq-reload',report(0x64,3))
+    } else if (active.length) await exchange('eq-reload',report(0x64,3))
     return {banks:{...state.banks,...patch},status,reloadRequested:active.length>0}
   }
 }

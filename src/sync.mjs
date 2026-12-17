@@ -72,17 +72,10 @@ export function newFromDevice(p,i,state) {
   resetMixer(p,i)
 }
 
-// Fast paths only send project edits against a previously matched device value.
-// Live also limits the selection to fields edited since the gesture began.
-export function pendingRows(rows,liveKeys) {
-  const ready=r=>r.kind==='project' && r.canWrite && !r.review && (!liveKeys || r.live && liveKeys.has(r.key))
+export function pendingRows(rows) {
+  const ready=r=>r.kind==='project' && r.canWrite && !r.review
   return rows.filter(r=>ready(r) && (!r.requires || rows.every(other=>
     !r.requires.includes(other.key) || other.kind==='equal' || ready(other))))
-}
-
-export function changedKeys(before,after) {
-  const values=new Map(before.map(r=>[r.key,r.local]))
-  return after.filter(r=>r.live && values.has(r.key) && values.get(r.key)!==r.local).map(r=>r.key)
 }
 
 export async function transferSelection(link,project,i,base,choices,sent) {

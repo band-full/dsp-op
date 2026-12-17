@@ -5,11 +5,10 @@ import { driverFor } from './drivers.mjs'
 import { deviceSetup, deviceSummary } from './device-setup.mjs'
 import * as monitor from './monitor.mjs'
 import { assignDevice } from './module-dialogs.mjs'
-import { comparisons, pendingRows, changedKeys, transferSelection } from './sync.mjs'
+import { comparisons, pendingRows, transferSelection } from './sync.mjs'
 import { markFields, syncDialog } from './sync-panel.mjs'
 
 const online=m=>Boolean(m?.state)
-const mode=link=>link.live?'Live':'Offline'
 
 // Only resume the serials that were actually connected in the reloaded tab.
 // Match the serial from the device readback within the requested profile.
@@ -94,35 +93,18 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
       const serial=$('#config [name=serial]')
       serial.readOnly=!!link?.state
       serial.title=link?.state?'Disconnect to change this serial.':''
-      if (!link) $('#config .commit .primary').textContent='Apply to project'
     }
-    monitor.bindSettings(link)
+    monitor.bindSettings(link,mod)
     if (!link) markFields(mod)
   }
 
   function update(m,link) {
-    const {stale}=link,driver=driverFor(m.profile)
+    const {stale}=link
     const project=editor.current
     const rows=stale?[]:link.compare(m,link.state,project)
     const pending=pendingRows(rows)
     const changes=rows.filter(r=>(r.canRead || r.canWrite) && !pending.includes(r))
     const conflict=changes.some(r=>r.kind==='conflict')
-    if (link.live) {
-      if (stale || !link.sending && changes.some(r=>r.live && ['device','conflict'].includes(r.kind))) {
-        stopLive(link)
-        notify(m.name+' · Live paused. Check Compare & sync.',true)
-      } else if (project!==link.project) {
-        const keys=changedKeys(link.rows,rows)
-        if (keys.some(key=>changes.some(r=>r.key===key))) {
-          stopLive(link)
-          notify(m.name+' · Resolve differences in Compare & sync before editing live.',true)
-        } else if (keys.length) {
-          for (const key of keys) link.queue.add(key)
-          schedule(link)
-        }
-      }
-    }
-    link.project=project
     link.rows=rows
     const bar=dock.querySelector(`[data-module="${m.id}"]`)
     if (!bar) return
@@ -140,15 +122,12 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     const send=bar.querySelector('[data-act=send-edits]')
     const draft=preview && preview!==project && preview.modules.find(other=>other.id===m.id)
     const edits=draft && !stale?pendingRows(link.compare(draft,link.state,preview,false)):pending
-    send.hidden=!edits.length && !link.sending
+    const applying=link.sending==='apply'
+    send.hidden=!edits.length && !applying
     send.disabled=!!link.sending || stale
-    send.textContent=link.sending?'Applying…':'Apply ('+edits.length+')'
+    send.textContent=applying?'Applying…':'Apply ('+edits.length+')'
     send.title='Write and verify '+m.name+' edits · '+edits.map(r=>(r.pi===undefined?'':'P'+(r.pi+1)+' ')+(r.label??r.key)).join(', ')
-    const live=bar.querySelector('[data-act=live]')
-    live.textContent=mode(link)
-    live.disabled=!link.live && (stale || !!driver.hid.controlReason(link.state,m.system.serial))
-    live.classList.toggle('accent',!!link.live)
-    live.setAttribute('aria-pressed',String(!!link.live))
+    link.syncVolume?.()
     const card=screen.querySelector(`[data-module="${m.id}"]`)
     if (card) {
       card.classList.toggle('stale',stale)
@@ -166,9 +145,6 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
       monitor.updateSettings(m,link)
       for (const b of document.querySelectorAll('#device-summary .usb-setup button:not([data-act=monitor]),.module-items [data-act=sync]'))
         b.disabled=stale
-      const apply=$('#config .commit .primary')
-      const label=link.live && !stale && edits.some(r=>r.live)?'Apply · Live':'Apply to project'
-      if (apply && apply.textContent!==label) apply.textContent=label
     }
   }
   function refreshView() {
@@ -178,21 +154,19 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     screen.hidden=!expanded
     $('main').hidden=expanded
     dock.innerHTML=btn('monitor',expanded?'shrink':'level',expanded?'Editor':'Monitor',expanded?'subtle':'secondary')+
-      modules.map(m=>{
-        const link=get(m)
-        return `<div data-module="${m.id}">
+      modules.map(m=>`<div data-module="${m.id}">
           ${btn('monitor','',`<span>${esc(m.name)}</span><small class="signal" title="${esc(monitor.signalTitle)}"></small>`)}
           ${btn('sync','','Compare')}
           ${btn('send-edits','','Apply','primary')}
-          ${btn('live','',mode(link),'','title="Toggle Live for this module"')}
-        </div>`
-      }).join('')
+        </div>`).join('')
     screen.innerHTML=expanded?modules.map(m=>
       `<article class="panel" data-module="${m.id}">${monitor.devicePanel(m,get(m),snapshot().pi+1)}</article>`).join(''):''
     summary()
     for (const m of modules) {
       const link=get(m)
       const card=screen.querySelector(`[data-module="${m.id}"]`)
+      const root=card ?? (link===current()?$('#inspector'):null)
+      link.syncVolume=root && monitor.bindVolume(link,m,root,(value,base)=>setVolume(link,m,value,base))
       link.syncControls=card && monitor.bindControls(link,m,card,snapshot().pi+1)
       update(m,link)
     }
@@ -204,7 +178,6 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     const m=editor.current.modules.find(m=>m.id===id)
     if (!m) return
     if (kind==='close') {
-      stopLive(link)
       lastLogs.set(id,link.diagnostics())
       links.delete(id)
       if (link.error) notify(m.name+' · '+link.error,true)
@@ -240,12 +213,7 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
   }
   function compare(i,link,fresh=false) {
     if (!link?.state || link.sending) return
-    clearTimeout(link.timer)
-    link.queue.clear()
-    syncDialog(editor,i,link,()=>{
-      link.project=editor.current
-      render()
-    },fresh)
+    syncDialog(editor,i,link,render,fresh)
     target(link)
   }
   function target(link) {
@@ -256,7 +224,6 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     link.moduleId=mod.id
     link.reference=mod.system.serial
     link.compare=comparisons(mod,link.state)
-    link.queue=new Set()
     links.set(mod.id,link)
   }
   function connections() {
@@ -332,60 +299,53 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     assignDevice(link,{editor,storage,mi:snapshot().mi,reset,attach,discard,online:m=>online(get(m))})
   }
 
-  function stopLive(link) {
-    link.live=false
-    clearTimeout(link.timer)
-    link.queue.clear()
-  }
-  function toggleLive(m,link) {
-    if (link.live) { stopLive(link); update(m,link); return }
-    modal('Enable Live',`<p class="device-target">${esc(m.name)} · ${esc(link.state.serial||link.info.model)}</p>
-      <p>Committed edits to matched EQ, crossover, levels, delay, input and power settings go to this module. Copies, undo and redo count as edits.</p>
-      <p>Filter and delay edits write EEPROM after each gesture and request a reload for the current preset. Use Apply for hardware, limiter, mixer and softclip. Review amplifier and bridge changes in Compare &amp; sync.</p>
-      <p>Enabling Live sends nothing. External changes pause Live.</p>`,()=>{
-        if (!link.state || link.stale) throw new Error('Wait for a fresh device status first.')
-        if (link.rows.some(r=>r.live && ['conflict','device'].includes(r.kind)))
-          throw new Error('Resolve device changes in Compare & sync first.')
-        link.live=true
-        update(m,link)
-      },'Enable Live')
-    target(link)
-  }
-  function schedule(link) {
-    clearTimeout(link.timer)
-    link.timer=setTimeout(()=>send(link,true),400)
-  }
-  async function send(link,live=false) {
-    if (!link?.state || link.stale || link.sending || live && !link.live) return
-    const project=editor.current,i=project.modules.findIndex(m=>get(m)===link)
-    if (i<0) return
-    const mod=project.modules[i],base=structuredClone(link.state)
-    const rows=pendingRows(link.rows,live?link.queue:null)
-    clearTimeout(link.timer)
-    link.queue.clear()
-    if (!rows.length) return
-    const choices=Object.fromEntries(rows.map(r=>[r.key,'write']))
-    link.sending=true
+  async function send(link,mod,kind,write) {
+    if (!link?.state || link.stale || link.sending) return
+    link.sending=kind
     update(mod,link)
     const sent=[]
     try {
       await link.polling
-      if (link.stale || link.closed || live && !link.live) return
-      await transferSelection(link,project,i,base,choices,sent)
-      // Record the exact revision sent even if another edit landed during I/O.
-      link.compare(mod,link.state,project)
-      notify(mod.name+' · '+sent.join(' '))
+      if (link.stale || link.closed) return
+      await write(sent)
+      if (sent.length) notify(mod.name+' · '+sent.join(' '))
     } catch (e) {
-      stopLive(link)
       notify(mod.name+' · '+[...sent,e.message].join(' '),true)
     } finally {
       link.sending=false
       const m=editor.current.modules.find(m=>get(m)===link)
-      if (m && link.state) {
-        update(m,link)
-        if (link.live && link.queue.size) schedule(link)
-      }
+      if (m && link.state) update(m,link)
     }
+  }
+  function setVolume(link,mod,value,base) {
+    // Keep only the latest slider position while the previous write is verified.
+    if (link.sending==='volume') {
+      link.volumeTarget=value
+      link.syncVolume()
+      return
+    }
+    if (link.protocol.toCdb(base.volume)===value) return
+    link.volumeTarget=value
+    void send(link,mod,'volume',async()=>{
+      let target
+      do {
+        target=link.volumeTarget
+        await link.apply({volumeCdb:target},base,mod.system.serial)
+        if (link.closed || link.stale) return
+        base=link.state.status
+      } while (target!==link.volumeTarget)
+    })
+  }
+  function applyEdits(link,project,i) {
+    const rows=pendingRows(link.rows)
+    if (!rows.length) return
+    const mod=project.modules[i],base=structuredClone(link.state)
+    const choices=Object.fromEntries(rows.map(r=>[r.key,'write']))
+    return send(link,mod,'apply',async sent=>{
+      await transferSelection(link,project,i,base,choices,sent)
+      // Record the exact revision sent even if another edit landed during I/O.
+      link.compare(mod,link.state,project)
+    })
   }
   function edited(next) {
     preview=next
@@ -398,9 +358,14 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     switch (act) {
       case 'device': void connect(); break
       case 'monitor': expanded=!expanded; refreshView(); route(); break
-      case 'live': toggleLive(m,link); break
+      case 'mute': {
+        const key=b.name || 'mute',status=link.state.status
+        const muted=link.protocol.controlValues(status)[key]
+        void send(link,m,'mute',()=>link.apply({[key]:!muted},status,m.system.serial))
+        break
+      }
       case 'sync': compare(i,link); break
-      case 'send-edits': void send(link); break
+      case 'send-edits': void applyEdits(link,p,i); break
       case 'usb-setup':
         deviceSetup(link,m,b.dataset.section)
         target(link)

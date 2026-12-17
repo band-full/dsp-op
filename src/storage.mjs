@@ -1,4 +1,4 @@
-import { readProject, validate } from './project.mjs'
+import { readProject } from './project.mjs'
 import { matches } from './modules.mjs'
 import { modal, esc, btn, tool, download, notify, $ } from './ui.mjs'
 
@@ -61,7 +61,7 @@ export function restoredTab(tab,storage) {
   }
   if (!data.name && !data.project) return null
   const view=data.view??{}
-  if (!data.name) return {project:validate(data.project),target:{source:data.file},view}
+  if (!data.name) return {project:readProject(data.project),target:{source:data.file},view}
   const text=storage.getItem(prefix+data.name)
   if (!text) throw new Error('The saved browser copy is missing. Choose a project with Open.')
   return {project:readProject(text),target:{name:data.name},view}

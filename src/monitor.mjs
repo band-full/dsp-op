@@ -1,4 +1,4 @@
-import { $, btn, esc, icon, line, select, tool } from './ui.mjs'
+import { $, btn, esc, icon, line, notify, select, tool } from './ui.mjs'
 import { activeCount } from './routing.mjs'
 import { driverFor } from './drivers.mjs'
 
@@ -35,17 +35,25 @@ export function monitor({status:s,identity:id},{profile,hid}) {
     </div>`
 }
 
+function volumeControl({volume:[min,max]},withMute=false) {
+  return `<div class="usb-volume">
+    <label>Device volume · dB<input name="volumeCdb" type="number" min="${min}" max="${max}" step="0.01" required></label>
+    <input aria-label="Device volume in dB" name="slider" type="range" min="${min}" max="${max}" step="0.1">
+    ${withMute?btn('mute','','Mute','secondary'):''}
+    <small class="warning" hidden>Changing volume may unmute this module.</small>
+  </div>`
+}
+
 function controls({identity:id,status:s},preset,{profile,hid}) {
-  const mute=(name,label)=>`<label class="choice"><input name="${name}" type="checkbox">${label}</label>`
-  return `<fieldset class="details usb-controls" aria-label="Device controls">
+  const mute=(name,label)=>`<label class="choice"><input data-act="mute" name="${name}" type="checkbox">${label}</label>`
+  return `${volumeControl(profile)}
+    <div class="usb-mutes" role="group" aria-label="Mute" title="Applies immediately">
+      <span>Mute</span>${mute('mute','Master')}${hid.muteChannels(id).map(n=>mute('ch'+n,'CH'+n)).join('')}
+    </div>
+    <fieldset class="details usb-controls" aria-label="Device controls">
     <div class="columns">
       ${btn('usb-preset','','Use P'+preset,'secondary','title="Stage the preset selected in the editor"')}
       ${select('input',{...profile.controlInputs},s.presets[s.preset-1].code,'Input')}
-      <label>Volume · dB<input name="volumeCdb" type="number" min="${profile.volume[0]}" max="${profile.volume[1]}" step="0.01" required></label>
-    </div>
-    <input aria-label="Device volume in dB" name="slider" type="range" min="${profile.volume[0]}" max="${profile.volume[1]}" step="0.1">
-    <div class="usb-mutes" role="group" aria-label="Mute">
-      <span>Mute</span>${mute('mute','Master')}${hid.muteChannels(id).map(n=>mute('ch'+n,'CH'+n)).join('')}
     </div>
     <p role="status"></p>
     <div class="actions">
@@ -59,27 +67,67 @@ function controls({identity:id,status:s},preset,{profile,hid}) {
 // Each USB connection owns its pending edits, even when viewing the other speaker.
 const drafts=new WeakMap()
 
+export function bindVolume(link,mod,root,send) {
+  const panel=root.querySelector('.usb-volume')
+  if (!panel) return
+  const {hid,profile}=driverFor(mod.profile)
+  const number=panel.querySelector('[name=volumeCdb]'),slider=panel.querySelector('[name=slider]')
+  const warning=panel.querySelector('.warning'),mute=panel.querySelector('[data-act=mute]')
+  let editing
+  function sync() {
+    const {state,stale,sending}=link
+    if (!state || !panel.isConnected) return
+    const reason=stale?'Waiting for fresh status.':hid.controlReason(state,mod.system.serial)
+    const busy=!!reason || !!drafts.get(link)?.saving
+    const value=sending==='volume'?link.volumeTarget/100:state.status.volume
+    number.disabled=slider.disabled=busy || !!sending && sending!=='volume'
+    if (!editing) number.value=value.toFixed(2)
+    slider.value=value
+    warning.hidden=!profile.volumeMayUnmute || !state.status.mute
+    if (mute) {
+      mute.disabled=busy || !!sending
+      mute.textContent=state.status.mute?'Unmute':'Mute'
+      mute.title=reason || mute.textContent+' '+mod.name+' immediately'
+    }
+  }
+  slider.oninput=()=>send(hid.toCdb(slider.valueAsNumber),link.state.status)
+  // Keep partial numbers local and detect a remote change during typing.
+  number.oninput=()=>{ editing??=link.state.status }
+  number.onchange=()=>{
+    const base=editing??link.state?.status
+    editing=null
+    if (base && !number.disabled) {
+      if (number.validity.valid) send(hid.toCdb(number.valueAsNumber),base)
+      else notify(number.validationMessage,true)
+    }
+    sync()
+  }
+  number.onkeydown=e=>{
+    if (e.key==='Enter') number.blur()
+    if (e.key==='Escape') { editing=null; sync(); number.blur() }
+  }
+  number.onblur=()=>{ editing=null; sync() }
+  return sync
+}
+
 function describe(status,patch,{profile,hid}) {
   const preset=patch.preset??status.preset,old=hid.controlValues(status,preset)
   return Object.entries(patch).map(([key,v])=>{
-    if (key==='volumeCdb') return `${db(old[key]/100)} → ${db(v/100)}`
     if (key==='preset') return `P${old[key]} → P${v}`
-    if (key==='input') return `P${preset} · ${profile.controlInputs[old[key]]} → ${profile.controlInputs[v]}`
-    return (key==='mute'?'Master':key.toUpperCase())+(v?' mute':' unmute')
+    return `P${preset} · ${profile.controlInputs[old[key]]} → ${profile.controlInputs[v]}`
   }).join(' · ')
 }
 
 export function bindControls(link,mod,root,chosen) {
   const driver=driverFor(mod.profile)
-  const {controlValues,controlProblem,toCdb}=driver.hid
+  const {controlValues,controlProblem}=driver.hid
   const panel=root.querySelector('.usb-controls')
   if (!panel) return
   const draft=drafts.get(link)??{patch:{}}
   drafts.set(link,draft)
-  const fields=panel.elements,volume=fields.volumeCdb
+  const fields=panel.elements
   const apply=panel.querySelector('[data-act=usb-apply]'),reset=panel.querySelector('[data-act=usb-reset]')
   const note=panel.querySelector('[role=status]')
-  let focusedStatus
   function sync() {
     if (!link.state || !panel.isConnected) return
     const {status}=link.state,{base,patch,saving}=draft
@@ -90,31 +138,26 @@ export function bindControls(link,mod,root,chosen) {
     choose.disabled=!!patch.preset || chosen===preset
     fields.input.closest('label').firstChild.textContent='Input · P'+preset
     fields.input.value=values.input
-    if (document.activeElement!==volume && Number.isFinite(values.volumeCdb))
-      volume.value=(values.volumeCdb/100).toFixed(2)
-    fields.slider.value=Number.isFinite(values.volumeCdb)?values.volumeCdb/100:status.volume
-    for (const box of panel.querySelectorAll('input[type=checkbox]')) box.checked=values[box.name]
+    for (const box of root.querySelectorAll('.usb-mutes input')) {
+      box.checked=values[box.name]
+      box.disabled=link.stale || !!saving || !!link.sending
+    }
     const problem=base && controlProblem(link.state,base,patch)
     panel.disabled=!!saving
     reset.disabled=!base
-    apply.disabled=link.stale || !base || !!problem
+    apply.disabled=link.stale || !!link.sending || !base || !!problem
     const message=link.stale?'Waiting for fresh status. Device writes are paused.':
       saving?'Applying and reading back…':problem || draft.error || (base?describe(base,patch,driver):
-      draft.result || 'The device may save volume, input and preset changes.')
+      draft.result || 'The device may save input and preset changes.')
     note.classList.toggle('warning',!!(link.stale || problem || draft.error))
     if (note.textContent!==message) note.textContent=message
   }
   draft.sync=sync
   panel.querySelector('[data-act=usb-preset]').onclick=()=>edit('preset',chosen)
-  panel.oninput=({target:el})=>{
-    const key=el===fields.slider?'volumeCdb':el.name
-    const value=key==='volumeCdb'?(el.validity.valid?toCdb(el.valueAsNumber):NaN):
-      el.type==='checkbox'?el.checked:Number(el.value)
-    edit(key,value,el===volume && focusedStatus)
-  }
-  function edit(key,value,atFocus) {
+  fields.input.oninput=()=>edit('input',Number(fields.input.value))
+  function edit(key,value) {
     const {status}=link.state
-    draft.base??=atFocus || status
+    draft.base??=status
     const {patch,base}=draft
     // Input belongs only to the preset shown. Never write a hidden preset edit.
     if (key==='preset') delete patch.input
@@ -124,8 +167,6 @@ export function bindControls(link,mod,root,chosen) {
     draft.result=draft.error=''
     sync()
   }
-  volume.onfocus=()=>{ focusedStatus=link.state.status }
-  volume.onblur=()=>{ focusedStatus=null; sync() }
   const clear=message=>{
     Object.assign(draft,{base:null,patch:{},result:message,error:''})
     draft.sync()
@@ -135,6 +176,7 @@ export function bindControls(link,mod,root,chosen) {
     if (!draft.base || draft.saving) return
     draft.saving=true
     sync()
+    link.syncVolume?.()
     try {
       const written=await link.apply(draft.patch,draft.base,mod.system.serial)
       clear(written?'Device readback matched. Storage not verified.':'No changes to send.')
@@ -143,6 +185,7 @@ export function bindControls(link,mod,root,chosen) {
     } finally {
       draft.saving=false
       draft.sync()
+      link.syncVolume?.()
     }
   }
   sync()
@@ -250,7 +293,12 @@ export function refresh(card,link,mod) {
   }
 }
 
-export function bindSettings(link) {
+export function bindSettings(link,mod) {
+  const playback=$('#inspector .usb-playback')
+  if (playback) {
+    playback.hidden=!link?.state
+    playback.innerHTML=link?.state?volumeControl(driverFor(mod.profile).profile,true):''
+  }
   const load=$('#load-limiter')
   if (load) {
     load.hidden=!link?.state
@@ -259,14 +307,13 @@ export function bindSettings(link) {
 }
 
 export function updateSettings(m,link) {
-  const {stale}=link
-  const {hid,dsp}=driverFor(m.profile)
   const load=$('#load-limiter')
   if (load) {
-    const reason=stale?'Waiting for fresh status.':hid.controlReason(link.state,m.system.serial) ||
+    const {hid,dsp}=driverFor(m.profile)
+    const problem=link.stale?'Waiting for fresh status.':hid.controlReason(link.state,m.system.serial) ||
       (!dsp.validLimiter(hid.deviceLimiter(link.state))?'Check the stored limiter values in Monitor.':'')
-    load.disabled=!!reason
-    load.title=reason || 'Preview the last device read for all channels. Softclip stays separate.'
+    load.disabled=!!problem
+    load.title=problem || 'Preview the last device read for all channels. Softclip stays separate.'
   }
 }
 

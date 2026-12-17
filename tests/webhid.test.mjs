@@ -6,7 +6,7 @@ import { HidSession, checkInterface, hidSupport } from '../src/webhid.mjs'
 import { monitor, devicePanel } from '../src/monitor.mjs'
 import { deviceSummary } from '../src/device-setup.mjs'
 import { projectSetup, deviceValues } from '../src/drivers/fusion-settings.mjs'
-import { compareSettings, comparisons, pendingRows, changedKeys, transferSelection, newFromDevice, syncPlan } from '../src/sync.mjs'
+import { compareSettings, comparisons, pendingRows, transferSelection, newFromDevice, syncPlan } from '../src/sync.mjs'
 import { createProject, readProject, newFilter, applyCrossover } from '../src/project.mjs'
 import { newCrossover } from '../src/crossover.mjs'
 import { limiter as limiterMath, editLimiter, coefficientWord, commonEQBytes, coefficientBytes } from '../src/drivers/fusion.mjs'
@@ -944,7 +944,7 @@ test('Level, polarity, delay, EQ active and filter gestures share a verified app
   assert.deepEqual(Object.keys(pending()),['eq1','p1c0s1','p1c2delay','p1c2s1','p1c2s15'])
   const original=d.memory.slice()
   await send()
-  assert.deepEqual(d.operations.filter(op=>op.startsWith('reload')),['reload channels','reload EQ'])
+  assert.deepEqual(d.operations.filter(op=>op.startsWith('reload')),['reload channels'])
   assert.equal(d.data.status[12],17)
   assert.equal(d.data.status[13],1)
   assert.equal(d.data.status[23],0)
@@ -963,6 +963,14 @@ test('Level, polarity, delay, EQ active and filter gestures share a verified app
   assert.deepEqual(coefficientBytes(read[2],15),coefficientBytes(paths[2],15))
   assert.equal(read[2].delay,96*1000/93750)
   readProject(JSON.stringify(other))
+})
+
+test('Common EQ uses its own reload when the only channel edits are in another preset',async t=>{
+  const {p,d,send}=await pairedBoard(t)
+  p.presets[0].banks[0].paths[0].filters=[newFilter('PK',1000,-2)]
+  p.presets[1].banks[0].paths[1].delay=1
+  await send()
+  assert.deepEqual(d.operations.filter(op=>op.startsWith('reload')),['reload EQ'])
 })
 
 test('Mixed EQ directions preserve untouched rows, linked project parameters and other speakers',async t=>{
@@ -1116,9 +1124,9 @@ test('Initial differences and uncommitted previews cannot establish a quick-writ
   const rows=()=>compare(p.modules[0],link.state,p)
   assert.deepEqual(pendingRows(rows()),[])
   const preview=structuredClone(p)
-  preview.modules[0].system.master=-40
+  preview.modules[0].system.standby=15
   compare(preview.modules[0],link.state,preview,false)
-  p.modules[0].system.master=-1
+  p.modules[0].system.standby=17
   p.presets[0].banks[0].paths[1].delay=2
   assert.deepEqual(pendingRows(rows()).map(r=>r.key),['p1c1delay'])
   assert.deepEqual(d.writes,[])
@@ -1264,7 +1272,6 @@ test('import, save, reload and serial reconnect keep the correct speaker, three 
   hid.requestDevice=()=>assert.fail('Reload must not show a chooser')
   const [[right,fresh]]=await resumeDevices(hid,restored.project,restored.view.connections,()=>session(t))
   assert.equal(right.id,m.id)
-  assert.ok(!fresh.live)
   assert.ok(compareSettings(right,fresh.state).every(r=>r.kind==='equal'))
   assert.equal(d.writes.length,0)
 })
@@ -1284,7 +1291,7 @@ test('reload restores only the still-connected speaker when both boards remain o
     assert.equal(mod,m)
     assert.equal(link.device,keep)
     assert.equal(link.state.serial,m.system.serial)
-    assert.ok(keep.opened && !skip.opened && !link.live)
+    assert.ok(keep.opened && !skip.opened)
     await link.close()
   }
 })
@@ -1372,22 +1379,39 @@ test('limiter comparison notices a one-word change, preserves other banks and fl
   assert.equal(d.writes.length,0)
 })
 
-test('Live sends committed matched edits, skips hardware, and leaves external edits for review',async t=>{
-  const {p,rows,d,send}=await pairedBoard(t)
-  const before=rows()
-  Object.assign(p.modules[0].system,{last:true,standby:16,softclip:true,stereo:true,fanEnabled:false,master:-41})
-  p.presets[0].banks[0].paths[1].delay=2
-  const keys=new Set(changedKeys(before,rows()))
-  const live=()=>pendingRows(rows(),keys).map(r=>r.key)
-  assert.deepEqual(live(),['startupCdb','standby','volumeCdb','p1c1delay'])
+test('Volume and mute stay on the device while project edits are pending and applied',async t=>{
+  const d=new BankBoard()
+  d.data.status[6]=0x82
+  const {p,rows,link,send,pending}=await pairedBoard(t,d)
+  assert.ok(!('mute' in p.modules[0].system) && !('master' in p.modules[0].system))
+  assert.ok(!rows().some(r=>r.key==='mute' || r.key==='volumeCdb'))
+  Object.assign(p.modules[0].system,{last:true,standby:16})
+  const bank=p.presets[0].banks[0]
+  bank.input='Bluetooth'
+  bank.paths[0].bypass=false
+  bank.paths[0].filters=[newFilter('PK',1000,-2)]
+  Object.assign(bank.paths[1],{trim:-2,delay:2})
   d.data.status[8]=18
   d.reply(d.data.status)
   assert.equal(rows().find(r=>r.key==='standby').kind,'conflict')
-  assert.ok(!live().includes('standby'))
-  await send(Object.fromEntries(live().map(k=>[k,'write'])))
-  assert.equal(d.data.status[8],18)
+  const expected=d.data.status.slice()
+  expected[6]=2
+  await link.apply({mute:false},link.state.status,p.modules[0].system.serial)
+  assert.deepEqual(d.operations,[])
   assert.equal(d.writes.length,1)
-  assert.equal(d.data.configuration[14],1)
+  assert.deepEqual(d.data.status,expected)
+  await link.apply({volumeCdb:-4150},link.state.status,p.modules[0].system.serial)
+  assert.equal(link.state.status.volume,-41.5)
+  assert.deepEqual(Object.keys(pending()),['startupCdb','input1','eq1','p1c0s1','p1c1delay','p1c1s1'])
+  d.data.status[6]=0x81
+  d.reply(d.data.status)
+  await send()
+  assert.deepEqual(d.operations.filter(op=>op.startsWith('reload')),['reload channels'])
+  assert.equal(d.data.status[8],18)
+  assert.equal(d.data.status[6],0x81)
+  assert.equal(link.state.status.volume,-41.5)
+  assert.equal(link.state.status.startup,null)
+  assert.deepEqual(pending(),{})
 })
 
 test('read-only sessions and missing stock codes cannot produce a sync write',async t=>{

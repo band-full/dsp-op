@@ -167,10 +167,7 @@ export function levels({preset,bank,mod,ci,profile}) {
           <label>Polarity${btn('invert','polarity',x.inverted?'Inverted':'Normal','secondary '+(x.inverted?'accent':''),`${id} aria-pressed="${x.inverted}"`)}</label>
         </div><small data-samples="${x.id}">${delayText(x,profile)}</small></div>`
     }).join('')}
-    <h3>Project master · all presets</h3>
-    <div class="columns"><label>Volume (dB)${numeric(preset,mod.system,'master','Master volume','data-id="master"')}</label>
-    <label>Output${btn('mute','',mod.system.mute?'Muted':'Active','secondary',`aria-pressed="${mod.system.mute}"`)}</label></div>
-    <p>Volume and mute affect the project only. Select a routed test signal to see them on the graph.</p>
+    <div class="usb-playback" hidden></div>
     </div>`
 }
 
@@ -178,10 +175,10 @@ function delayText(x,profile) {
   const count=driverFor(profile.id).dsp.samples(x.delay)
   return `${count} samples · ${(count*1000/profile.rate).toFixed(4)} ms at ${profile.rate/1000} kHz`
 }
-export function syncLevels({bank,mod,profile},keep) {
+export function syncLevels({bank,profile},keep) {
   for (const input of document.querySelectorAll('#inspector .number input')) {
     const {id,key}=input.dataset
-    const target=id==='master'?mod.system:bank.paths.find(x=>x.id===id)
+    const target=bank.paths.find(x=>x.id===id)
     if (input!==keep) input.value=formatted(target[key],key)
     if (key==='delay') $(`[data-samples="${id}"]`).textContent=delayText(target,profile)
   }

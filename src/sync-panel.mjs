@@ -4,7 +4,7 @@ import { syncPlan, transferSelection } from './sync.mjs'
 import { driverFor, profileFor } from './drivers.mjs'
 import { display, names } from './device-setup.mjs'
 
-const groups={hardware:'Hardware · EEPROM',power:'Power & softclip',profile:'Module identity · to project only',limiter:'Limiter · EEPROM',playback:'Playback & routing'}
+const groups={hardware:'Hardware · EEPROM',power:'Power & softclip',profile:'Module identity · to project only',limiter:'Limiter · EEPROM',routing:'Routing'}
 const labels={...names,outputs:'Outputs',oem:'OEM module',native:'Module family',amp:'Amplifier',bridged:'Bridge (BTL)',
   limiter1:'CH1 limiter',limiter2:'CH2 limiter',limiter3:'CH3 limiter'}
 const inputName={startupCdb:'startup',outputs:'channels'}
@@ -77,7 +77,7 @@ export function syncDialog(editor,i,link,render,fresh=false) {
       </div>
       <div class="sync-grid"></div>
       <label class="choice matches"><input type="checkbox"><span></span></label>
-      <small>Bulk actions skip conflicts. Choose hardware, limiter and playback level writes individually. Biquads are compared at device precision.</small>
+      <small>Bulk actions skip conflicts. Choose hardware and limiter writes individually. Biquads are compared at device precision.</small>
     </fieldset>
     <div class="sync-status" role="status"></div>`,async()=>{
       if (busy || link.stale) return false

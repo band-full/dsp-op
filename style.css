@@ -287,10 +287,8 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none }
 #dock button { padding: 0 7px; height: 27px; flex: none }
 #dock button span { max-width: 140px }
 #dock .signal { font-variant-numeric: tabular-nums }
-#dock [data-act=live] { background: #252b34; color: var(--dim) }
 #dock .difference,.device-value { color: #ffc98c }
 #dock .difference.danger { color: #ff9a90 }
-#dock [data-act=live].accent { background: var(--selected); color: var(--teal) }
 #config .device-value { font-size: 11px }
 #config .choice .device-value { margin-left: auto }
 #device-summary details { margin-top: 10px }
@@ -338,9 +336,11 @@ dialog:has(.sync-fields) .body { overflow-y: auto; gap: 10px; padding-block: 14p
 .usb-warning { padding: 5px 8px; border-radius: 6px; background: #352b20 }
 .usb-warning button { flex: none }
 .usb-controls { display: grid; gap: 7px; min-width: 0; margin: 0; border-color: #335451 }
-.usb-controls .columns { display: grid; grid-template-columns: auto 1.2fr 1fr }
-.usb-controls input[type=number] { font-family: var(--mono) }
-.usb-controls input[type=range] { width: 100%; margin: 0; accent-color: var(--teal); cursor: pointer }
+.usb-controls .columns { display: grid; grid-template-columns: auto 1fr }
+.usb-volume { display: grid; grid-template-columns: 118px minmax(0,1fr) auto; align-items: end; gap: 6px 10px }
+.usb-volume input[type=number] { font-family: var(--mono) }
+.usb-volume input[type=range] { width: 100%; margin: 0; height: 32px; accent-color: var(--teal); cursor: pointer }
+.usb-volume .warning { grid-column: 1 / -1 }
 .usb-mutes { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; font-size: 12px; color: var(--dim) }
 .usb-mutes label.choice { gap: 5px }
 .usb-mutes input[type=checkbox] { accent-color: #ffbd85 }

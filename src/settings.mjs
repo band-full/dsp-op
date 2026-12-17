@@ -120,7 +120,6 @@ export function input({mod,bank,pi,mi,profile}) {
       <div class="details">
       ${line('Shared EQ',sections(bank.paths[0].filters)+' / '+profile.common)}
       ${activeNames(mod).map((out,i)=>line(esc(out),sections(bank.paths[i+1].filters)+' / '+profile.channel+' · '+bank.paths[i+1].delay+' ms')).join('')}
-      ${line('Master',mod.system.mute?'Muted':mod.system.master+' dB')}
       ${line('Limiter',mod.system.softclip?'Linked':'Bypassed')}
       </div>`,
     setup(form) {
@@ -133,7 +132,7 @@ export function input({mod,bank,pi,mi,profile}) {
             ?'Device L / R · '+vals.map(mixWord).join(' / '):'Use −1 to +1'
         }
         $('#input-note').textContent=(analog(t.input.value)?'Analog uses the mono path. ':'')+
-          'Select a test signal below the graph to include routing and master level.'
+          'Select a test signal below the graph to include routing.'
       }
       form.addEventListener('input',update)
       update()

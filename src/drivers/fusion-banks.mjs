@@ -3,7 +3,7 @@ import { assignSlots, isLR4, slots, stable, unity } from '../dsp.mjs'
 import { check, newBiquad, newFilter, unlink } from '../project.mjs'
 import { channelNumbers } from '../routing.mjs'
 import { coefficientBytes, coefficientValue, commonEQBytes, eqCRC, mixWord, samples } from './fusion.mjs'
-import { controlValues, muteChannels, toCdb, validVolume } from './fusion-hid.mjs'
+import { controlValues, muteChannels } from './fusion-hid.mjs'
 
 const view=image=>new DataView(image.buffer,image.byteOffset,image.byteLength)
 const channelImage=path=>{
@@ -48,9 +48,9 @@ function sections(bank,path,remote,ch) {
   const local=path && (ch?channelImage(path):commonEQBytes(path))
   const headerOK=ch?remote[2]!==255 && remote[3]!==255:eqCRC(remote)===d.getUint16(254,true)
   const title=ch?'CH'+ch:'Common EQ'
-  const base={bank,ch,available:true,bulkWrite:!!path,live:!!path}
+  const base={bank,ch,available:true,bulkWrite:!!path}
   if (!headerOK) return [{...base,key:bank,label:title,local:path?'Replace bank':undefined,
-    remote:ch?'Uninitialised channel':'Invalid EQ checksum',image:local,writeOnly:true,bulkWrite:false,live:false}]
+    remote:ch?'Uninitialised channel':'Invalid EQ checksum',image:local,writeOnly:true,bulkWrite:false}]
   const rows=[],layout=path && slots(path.filters,count)
   if (ch && (path || d.getUint16(0,true))) rows.push({...base,key:bank+'delay',label:title+' delay',local:path && samples(path.delay),
     remote:d.getUint16(0,true),format:delayLabel,at:0,bytes:2,image:local})
@@ -74,20 +74,17 @@ export function presetFields(project,i,state) {
   const mod=project.modules[i],s=mod.system,{banks,status}=state
   const channels=channelNumbers(mod),physical=muteChannels(state.identity)
   const current=controlValues(status),rows=[]
-  const control=(group,key,label,local,format,bulkWrite=true)=>{
+  const control=(group,key,label,local,format)=>{
     const remote=current[key]
-    rows.push({group,pi:group==='playback'?undefined:Number(group.slice(1))-1,
-      key,label,local,remote,format,available:remote!==undefined,bulkWrite,
-      live:true,patch:{[key]:local},control:true})
+    rows.push({group,pi:group==='routing'?undefined:Number(group.slice(1))-1,
+      key,label,local,remote,format,available:remote!==undefined,bulkWrite:true,
+      patch:{[key]:local},control:true})
   }
-  if (validVolume(current.volumeCdb)) control('playback','volumeCdb','Master volume',toCdb(s.master),v=>v/100+' dB',false)
-  control('playback','mute','Master mute',s.mute,onOff,false)
   const routes=project.presets.map(p=>p.banks[i].source).filter(source=>source!=='Analog')
   const digital=fusion.digitalRoutes
   if (digital[current.route]) {
     const route=routes.length && routes.every(v=>v===routes[0])?digital.indexOf(routes[0]):undefined
-    control('playback','route','Digital route · all presets',route,n=>digital[n])
-    rows.at(-1).live=route!==3 && current.route!==3
+    control('routing','route','Digital route · all presets',route,n=>digital[n])
     if (route===undefined) rows.at(-1).blocked='Choose one digital route for all presets in Input.'
   }
   for (const [pi,preset] of project.presets.entries()) {
@@ -105,7 +102,7 @@ export function presetFields(project,i,state) {
         const remote=[at,at+2].map(offset=>view(banks.mix).getInt16(offset,true)/fusion.mixScale)
         rows.push({group,pi,bank:'mix',ch,at,key:key+'mix',label:'CH'+ch+' · L / R',available:true,
           local:c?JSON.stringify(b.mix[c-1].map(mixWord)):undefined,remote:JSON.stringify(remote),
-          format:v=>JSON.parse(v).join(' / '),writeOnly:remote.some(v=>Math.abs(v)>1),bulkWrite:!!c,live:false})
+          format:v=>JSON.parse(v).join(' / '),writeOnly:remote.some(v=>Math.abs(v)>1),bulkWrite:!!c})
       }
       for (const row of sections(key,path,image,ch)) {
         row.pi=pi
@@ -162,9 +159,7 @@ function importSection(preset,bank,path,row,warnings) {
 
 export function importPreset(project,i,state,row,warnings) {
   const mod=project.modules[i],{key,remote}=row
-  if (key==='volumeCdb') mod.system.master=remote/100
-  else if (key==='mute') mod.system.mute=remote
-  else if (key==='route') {
+  if (key==='route') {
     for (const preset of project.presets) preset.banks[i].source=fusion.digitalRoutes[remote]
   } else if (key.startsWith('input')) {
     const b=project.presets[Number(key.at(-1))-1].banks[i]

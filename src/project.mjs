@@ -44,8 +44,13 @@ export function createProject({ name = 'Studio monitors', profile = defaultProfi
   return project
 }
 
-export function readProject(text) {
-  return validate(JSON.parse(text))
+export function readProject(source) {
+  const project=validate(typeof source==='string'?JSON.parse(source):source)
+  for (const {system} of project.modules) {
+    delete system.mute
+    delete system.master
+  }
+  return project
 }
 
 function conflict(bank,parts,profile) {
@@ -307,7 +312,7 @@ export class Editor {
   reset(project) {
     this.restore(validate(project))
   }
-  // readProject and restoredTab validate the full project, including recordings.
+  // readProject validates the full project, including recordings.
   restore(project) {
     this.current = this.saved = project
     this.undoStack = []

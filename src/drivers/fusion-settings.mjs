@@ -5,7 +5,6 @@ export { importPreset } from './fusion-banks.mjs'
 import fusion from '../profiles/fusion.mjs'
 
 const {hardwareKeys:hardware,powerKeys}=fusion
-const liveKeys=powerKeys.filter(key=>key!=='softclip')
 export const guardKeys=['outputs']
 const banks=fusion.outputs.map(n=>'limiter'+n)
 const channelNumbers=s=>fusion.layouts[s.native][s.channels]
@@ -64,7 +63,7 @@ export function fieldsFor(mod,state,project,i) {
       banks.includes(key) || key==='bridged'?'limiter':'power'
     const available=!reason && b!==undefined && (key!=='standbyMode' || fusion.standbyModes[b]!==undefined) &&
       (key!=='standby' || b>0) && (key!=='startupCdb' || b===null || validVolume(b))
-    const row={key,group,local:a,remote:b,available,bulkWrite:group==='power',live:liveKeys.includes(key),
+    const row={key,group,local:a,remote:b,available,bulkWrite:group==='power',
       review:key==='amp' || key==='bridged'}
     if (!available) return {...row,blocked:reason || 'Unknown device value'}
     if (a===b) return row
@@ -143,8 +142,9 @@ export function plan(imports,writes,state) {
   }
   // The stereo gate does not load the six active weights. Command 67 does.
   if (power.route===3) banks.mix??=state.banks.mix
-  if (Object.keys(banks).length) warnings.push('Writes EEPROM. The current preset will be reloaded if its filters or delay change.')
-  if ('volumeCdb' in power || 'mute' in power) warnings.push('Changes playback volume or mute immediately.')
+  if (Object.keys(banks).length) warnings.push('Writes EEPROM.')
+  if (writes.some(r=>r.bank && r.bank!=='mix' && r.ch && r.pi+1===state.status.preset))
+    warnings.push('Reloading the current preset briefly mutes playback.')
   if (imports.includes('outputs')) warnings.push('Output layout changes affect all presets. Check splits and output labels.')
   if (Object.keys(hardware).length) warnings.push('Writes the full hardware block to EEPROM. Some changes take effect at DSP start-up.')
   if (hardware.fanEnabled===false) warnings.push('Check cooling before disabling the fan.')

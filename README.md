@@ -20,7 +20,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 Open [DSP Operator](http://127.0.0.1:8765/). The editor starts with an
 xx2 stereo pair, flat EQ and manual crossovers. Choose **New project**
 from the project name menu to select a different module family or load
-an example. Each connection starts in Offline mode.
+an example.
 
 The import map in `index.html` loads all modules with one revision per
 page load on localhost. Include new modules in that map and bump the
@@ -41,8 +41,7 @@ mapping. Use **Skip** for unused outputs. Copying a crossover requires the
 same layout and order. The preview lists changed sections and levels.
 Copies preserve the original coefficients and delays. The preview flags
 different filter settings that produce identical DSP words. Copying is one project
-edit. The receiving serial and measurements stay unchanged. In Live, committed
-copies can also update the device.
+edit. The receiving serial and measurements stay unchanged.
 
 ### Connect a FusionAmp
 
@@ -63,7 +62,6 @@ copies can also update the device.
    Click the unplug icon next to a module name to disconnect just that
    board, even while editing another speaker. **Disconnect** is also
    available in the module menu and **Monitor**.
-   New USB sessions start in **Offline** editing mode.
 4. In **Config**, **Project profile** supplies the sampling rate and
    processor names. **USB device** shows the model decoded from the module
    code, reported output count, DSP firmware and controller build.
@@ -78,14 +76,14 @@ copies can also update the device.
 On reload, the editor reads the serials of authorised FusionAmps if the
 tab had connections to restore. It keeps only unique matches for those
 connections and closes the others, including any board you disconnected.
-Each session starts in **Offline**. Reloading never writes to the board
-or imports changes automatically. If a board is missing, choose **Connect**.
+Reloading never writes to the board or imports changes automatically.
+If a board is missing, choose **Connect**.
 
 If a background read times out, **Status stale** marks the last readings.
 The session stays open and preserves pending edits. The app waits for any
 outstanding USB send to finish, then skips one poll to let late replies
-arrive. Device writes and Live pause until a successful read. Edits made
-during the gap stay local. Review any differences before enabling Live again.
+arrive. A successful read enables writes again. Edits made during the gap
+stay local.
 
 The monitor shows raw temperature and fan codes. Peak meters show 0 dB
 at a raw value of 4096. The download icon exports up to 100 operation
@@ -97,18 +95,23 @@ stays in memory until the next disconnect for that module or project close.
 ### Control a connected FusionAmp
 
 1. In **Monitor**, check the speaker and serial. Controls require a recognised
-   stock FusionAmp on 1.51. Channel mutes follow the physical outputs.
-2. The top preset selector edits the project. Its underlines show controller
+   stock FusionAmp on 1.51. **Monitor** and **Levels & delay** control
+   device volume and master mute directly. **Monitor** also offers mute
+   per physical output. These controls leave the project, plots and pending
+   edits unchanged. The firmware may save volume and release master mute
+   when you change the level.
+2. Drag the slider for immediate adjustment. For a precise level, enter
+   −96 to +18 dB in 0.01 dB steps and press Enter or leave the field.
+   Escape cancels the entry. The monitor reports the requested volume
+   and the level applied by the module separately.
+3. The top preset selector edits the project. Its underlines show controller
    requests, with teal for the selected module. Hover to see the module names.
    DSP activation is unverified. In a monitor card, **Use P2** stages a
    switch to editor preset 2, for example. Staging a switch clears the input
-   draft for the previous preset. Choose the input, enter −96 to +18 dB in
-   0.01 dB steps or use the slider, and set master or channel mutes.
-   Review the changes above **Apply to device**. **Reset** discards the draft.
-3. Apply to the selected speaker. The firmware may save volume, input and
-   preset changes. A matching readback confirms the requested settings in
-   controller RAM. The monitor separately shows the active input and applied
-   volume. Persistence and acoustic output are unverified.
+   draft for the previous preset. Choose the input and review the changes
+   above **Apply to device**. **Reset** discards the input and preset draft.
+   A matching readback confirms the requested settings in controller RAM.
+   Persistence and acoustic output are unverified.
 
 Pending edits stay with their USB connection. If the device preset or an
 edited field changes externally, reset the draft and review the new values.
@@ -116,12 +119,12 @@ Unrelated settings are preserved from a fresh read. A timeout during an
 initial or full read, a preflight check, a write or verification closes the
 session. Reconnect to check the device. Writes are never retried automatically.
 
-### Compare, apply and edit live
+### Compare and apply
 
 **Compare & sync** reads the module and all three presets. Choose **To
 project**, **To device** or **Skip** per row. The arrows at the top cover
 the whole module. Preset arrows cover that preset. Bulk actions skip
-conflicts and leave hardware, limiter, master volume and mute writes for
+conflicts and leave hardware and limiter writes for
 individual selection. The download icon saves the displayed device snapshot
 as JSON, including the serial and bytes of the banks that were read.
 
@@ -131,24 +134,18 @@ Imports commit together after verification. Output layout changes affect all
 presets. The module family is inferred from hardware where possible. To
 leave OEM, choose the exact stock model in **Config → Hardware**.
 
-- **Offline** keeps edits local. **Apply (N)** on the module's bottom bar
-  writes and verifies N project changes against previously matching values.
-  It can also commit a valid panel preview in the same click. Hover for
-  the list. Initial differences and external edits stay in **Review**.
-- Click **Offline** to enable **Live** for one module. Enabling sends
-  nothing. Committed EQ, crossover, level, delay, input and power edits
-  follow automatically, including linked edits, copies, undo and redo.
-  Dragging previews the curve. A 400 ms pause groups completed edits.
-  External changes to live fields and stale status pause Live.
-- Use **Apply** for hardware, limiter, softclip and user mixer changes.
-  Select amplifier and bridge writes individually in **Compare & sync**.
+- **Apply (N)** on the module's bottom bar writes and verifies N local edits
+  against previously matching values. Hover for the list. The same click
+  commits a valid panel preview. Initial differences and external edits
+  stay in **Review**.
+- Select amplifier and bridge writes individually in **Compare & sync**.
   Check the wiring and limiter settings before changing either.
 
-Filter and delay edits in **Live** write EEPROM. The app reads back each
-changed 128-byte block before writing another. Keep USB and power connected.
-An interruption can leave a partial update. Verified writes remain on the
-module. Changes to the requested preset issue a reload request after
-verification. Editing an inactive preset leaves the current preset selected.
+Applying filters and delays writes EEPROM. The app verifies each changed
+128-byte block before writing another. Keep USB and power connected.
+An interruption can leave a partial update. For the current preset, channel
+changes request one reload that briefly mutes playback and includes Common EQ.
+Common EQ alone uses its own reload. Inactive presets stay inactive.
 Readback confirms stored bytes. Check DSP activation and audio separately.
 
 For direct edits, expand **Direct device controls** under **Config**.
@@ -217,10 +214,10 @@ Saving from HFD can overwrite the original coefficients.
    labels. Two outputs use Woofer and Tweeter. Enabling a third changes
    output 2 to Midrange and labels output 3 Tweeter. A typed name stays
    with its physical output until you clear it.
-4. **Levels & delay** groups output gain, delay, polarity, links and master
-   controls. Use the test signal below the graph for left, right or identical
-   inputs through the mixer and master. **EQ · unity input** isolates tuning
-   from the listening volume. **Limiter** edits module-wide settings.
+4. **Levels & delay** groups output gain, delay, polarity and links.
+   Use the test signal below the graph for left, right or identical
+   inputs through the mixer. **EQ · unity input** bypasses routing.
+   **Limiter** edits module-wide settings.
    The lowest detector gain applies to every channel.
 5. Apply or reset panel previews before switching panels. Slot and level
    edits take effect directly in the project. Undo restores linked edits
@@ -496,7 +493,7 @@ newer to check the editor and simulated devices.
   before applying it to any member. Encode values independently at each
   target's sample rate and precision.
 - Support undo, redo, preset duplication and comparison. Opening a file,
-  switching the editor's preset and undoing offline edits affect only the project.
+  switching the editor's preset and undoing edits affect only the project.
   Reopening a project must reproduce the same curves and encoded values.
   Explain incompatible files without overwriting the current project.
 
