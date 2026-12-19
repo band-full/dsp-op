@@ -5,6 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#13161b">
   <title>DSP Operator</title>
+  <script>
+    if (location.origin === 'https://dsp-op.full.band') {
+      window.dataLayer = window.dataLayer || []
+      window.gtag = function () { window.dataLayer.push(arguments) }
+      // The tab title includes the current project's name.
+      gtag('set', {
+        page_title: 'DSP Operator',
+        page_location: location.origin + location.pathname,
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+      })
+      gtag('js', new Date())
+      const tag = document.createElement('script')
+      tag.async = true
+      tag.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-M8JSLS86'
+      document.head.append(tag)
+    }
+  </script>
   <link rel="stylesheet" href="./style.css?v=15">
   <script>
     // Local static servers can cache imports independently across a reload.
