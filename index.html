@@ -27,10 +27,10 @@
   <script>
     // Local static servers can cache imports independently across a reload.
     // Give the whole module graph one revision without a build step.
-    const revision = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) ? Date.now() : '29'
+    const revision = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) ? Date.now() : '30'
     const imports = {}
     for (const name of [
-      'app','auto-eq','auto-panel','bank','crossover','device-setup','devices','drivers',
+      'analytics','app','auto-eq','auto-panel','bank','crossover','device-setup','devices','drivers',
       'drivers/fusion-hid','drivers/fusion-settings','drivers/fusion-banks','drivers/fusion','dsp','exchange',
       'files','limiter','module-dialogs','modules','monitor','panels','plot',
       'profiles/fusion','project','routing','settings','storage','sync-panel','sync','ui',

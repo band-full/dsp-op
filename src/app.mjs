@@ -4,6 +4,7 @@ import { Editor, createProject, draft, validate, setValue, link, group, items, f
 import { measurement, hasPhase, parseBiquads, formatBiquad } from './exchange.mjs'
 import { Plot, colors, smoothMagnitude, smoothingOptions } from './plot.mjs'
 import { autoPanel } from './auto-panel.mjs'
+import { track, trackCrossover } from './analytics.mjs'
 import { TimePlot, windows } from './time-plot.mjs'
 import { $, icon, esc, options, field, select, btn, tool, notify, modal } from './ui.mjs'
 import { devices } from './devices.mjs'
@@ -274,7 +275,10 @@ function render() {
   } else if (page==='levels') panel.innerHTML=levels(ctx)
   else setupPanel(page,ctx,next=>{
     const scrollTop=$('#config .form-body').scrollTop
-    if (next) editor.commitPreview(next)
+    if (next) {
+      editor.commitPreview(next)
+      if (page==='crossover') trackCrossover('crossover_apply',snapshot().bank.xo)
+    }
     ci=ctx.ci
     loadAsset()
     render()
@@ -542,6 +546,7 @@ function openAutoEQ() {
         return notify('Project changed. Run Auto EQ again.',true)
       }
       editor.commitPreview(next)
+      if (slot!=null) track('auto_eq_apply')
       selected=slot??selected
       hidden.delete('predicted')
       hidden.delete('target')
@@ -596,6 +601,7 @@ function activate(action,b) {
     case 'fixed': case 'panel':
       usb.editorView()
       page=action==='fixed'?'crossover':b.dataset.page
+      if (page==='crossover') trackCrossover('crossover_open',bank.xo)
       beforeSplit=false
       if (!ci) ci=1
       render()

@@ -292,7 +292,7 @@ test('per-speaker binding is exclusive and independent through disconnect and re
 test('missed background status keeps the session and blocks writes until a fresh poll',async t=>{
   const d=new SystemBoard(),link=session(t,20),events=[]
   assert.ok(await link.connect(new HID(d)))
-  link.changed=kind=>events.push(kind)
+  link.changed=(kind,reason)=>events.push(reason??kind)
   const before=link.state.status,updated=link.updated
   d.respond=()=>{}
   for (let i=0;i<2;i++) {
@@ -319,7 +319,7 @@ test('missed background status keeps the session and blocks writes until a fresh
   assert.ok(await link.poll())
   assert.equal(link.stale,false)
   assert.equal(link.state.status.preset,3)
-  assert.deepEqual(events,['stale','stale','status'])
+  assert.deepEqual(events,['timeout','stale','status'])
   assert.equal(d.writes.length,0)
   assert.ok(await link.apply({mute:true}))
   assert.equal(d.writes.length,1)
@@ -1412,6 +1412,23 @@ test('Volume and mute stay on the device while project edits are pending and app
   assert.equal(link.state.status.volume,-41.5)
   assert.equal(link.state.status.startup,null)
   assert.deepEqual(pending(),{})
+})
+
+test('one verified sync reports only the model and firmware, even when it writes multiple blocks',async t=>{
+  const {p,send,d}=await pairedBoard(t)
+  const events=[]
+  globalThis.gtag=(...args)=>events.push(args)
+  t.after(()=>{ delete globalThis.gtag })
+  p.modules[0].system.standby=16
+  const path=p.presets[0].banks[0].paths[1]
+  path.filters=[newFilter('PK',1000,-2)]
+  await send()
+  assert.deepEqual(events,[['event','config_write',{module_model:'FA503',module_firmware:'DSP 1.51 · MCU build 50'}]])
+  d.dataBytes=null
+  d.corrupt=true
+  path.filters[0].gain=-4
+  await assert.rejects(send(),/unverified/)
+  assert.equal(events.length,1)
 })
 
 test('read-only sessions and missing stock codes cannot produce a sync write',async t=>{

@@ -1,5 +1,6 @@
 import { $, btn, esc, modal, notify, tool, download } from './ui.mjs'
 import { HidSession, hidSupport, checkInterface } from './webhid.mjs'
+import { track, trackDevice, trackConnection } from './analytics.mjs'
 import { matches } from './modules.mjs'
 import { driverFor } from './drivers.mjs'
 import { deviceSetup, deviceSummary } from './device-setup.mjs'
@@ -173,7 +174,8 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     presetMarkers()
   }
 
-  function changed(id,link,kind) {
+  function changed(id,link,kind,detail) {
+    if ((kind==='close' || kind==='stale') && detail) track('webhid_error',{hid_failure:detail})
     if (links.get(id)!==link) return
     const m=editor.current.modules.find(m=>m.id===id)
     if (!m) return
@@ -185,6 +187,7 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
       refreshView()
       route()
     } else if (kind==='snapshot') {
+      if (detail==='read') trackDevice('config_read',link.info)
       refreshView()
       route()
     } else {
@@ -220,11 +223,13 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     const label=$('#dialog .device-target')
     if (label) label.dataset.target=link.moduleId
   }
-  function bind(mod,link) {
+  function bind(mod,link,method) {
     link.moduleId=mod.id
     link.reference=mod.system.serial
     link.compare=comparisons(mod,link.state)
     links.set(mod.id,link)
+    trackConnection(method,'success',link.info)
+    trackDevice('config_read',link.info)
   }
   function connections() {
     return paired().filter(m=>m.system.serial && get(m).state.serial===m.system.serial && !get(m).unverified)
@@ -236,42 +241,54 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
     restoring=project
     try {
       const ready=await resumeDevices(navigator.hid,project,refs,hid=>{
-        const link=new HidSession(hid,kind=>changed(link.moduleId,link,kind))
+        const link=new HidSession(hid,(kind,detail)=>changed(link.moduleId,link,kind,detail))
         return link
       })
       if (restoring!==project || project!==editor.current) {
         for (const [,link] of ready) void link.close()
         return
       }
-      for (const [m,link] of ready) bind(m,link)
+      for (const [m,link] of ready) bind(m,link,'reconnect')
       refreshView()
       route()
-      if (ready.length<refs.length) notify('Use Connect to reconnect the missing device.',true)
-    } catch (e) { notify('USB reconnect failed. Use Connect. '+e.message,true) }
-    finally { restoring=null }
+      if (ready.length<refs.length) {
+        for (let i=ready.length;i<refs.length;i++) trackConnection('reconnect','missing')
+        notify('Use Connect to reconnect the missing device.',true)
+      }
+    } catch (e) {
+      track('webhid_error',{hid_failure:'reconnect'})
+      trackConnection('reconnect','failed')
+      notify('USB reconnect failed. Use Connect. '+e.message,true)
+    } finally { restoring=null }
   }
   async function connect() {
     const reason=hidSupport()
-    if (reason) return notify(reason,true)
+    if (reason) {
+      track('webhid_error',{hid_failure:'unsupported'})
+      trackConnection('manual','unsupported')
+      return notify(reason,true)
+    }
     if (restoring) return notify('Restoring USB connections…')
     if (candidate) return
     const hid=driverFor(snapshot().mod.profile).hid
-    const link=new HidSession(hid,kind=>{
+    const link=new HidSession(hid,(kind,detail)=>{
       if (kind==='opening' && link===candidate) {
         const form=modal('Connect '+hid.name,'<p>Reading identity, configuration and presets…</p>',()=>false,'Connect',discard)
         form.querySelector('.primary').hidden=true
       }
       if (kind==='close' && link===candidate) {
+        trackConnection('manual',link.error?'failed':'cancelled')
         candidate=null
         if (link.device) $('#dialog').close()
         if (link.error) notify(link.error,true)
       }
-      changed(link.moduleId,link,kind)
+      changed(link.moduleId,link,kind,detail)
     })
     candidate=link
     const discard=()=>{
       if (candidate!==link) return
       candidate=null
+      trackConnection('manual',link.device?'cancelled':'no_selection',link.info)
       void link.close()
     }
     const attach=i=>{
@@ -279,7 +296,7 @@ export function devices({editor,storage,snapshot,reset,selectModule,render,route
       if (driverFor(mod.profile).hid!==link.protocol) throw new Error('Select a module with a matching device profile.')
       if (get(mod)) throw new Error('Already connected. Disconnect this module first.')
       candidate=null
-      bind(mod,link)
+      bind(mod,link,'manual')
       selectModule(i)
       if (link.compare(mod,link.state,editor.current).some(r=>r.canRead || r.canWrite)) compare(i,link,true)
       else {

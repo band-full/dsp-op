@@ -3,6 +3,7 @@ import { scaledResponse } from './dsp.mjs'
 import { hasPhase } from './exchange.mjs'
 import { check, group } from './project.mjs'
 import { outputName } from './routing.mjs'
+import { track } from './analytics.mjs'
 import { formatted } from './bank.mjs'
 import { smoothMagnitude, smoothingOptions } from './plot.mjs'
 import { $, esc, icon, line, num, options } from './ui.mjs'
@@ -228,6 +229,8 @@ export function autoPanel(ctx,asset,plot,before,done) {
     status.textContent='Fitting…'
     t.cancel.textContent='Stop'
     limits={count:+t.count.value,boost:+t.boost.value,cut:+t.cut.value,maxQ:+t.maxQ.value}
+    track('auto_eq_start')
+    let outcome='failed'
     try {
       const result=await fitEQ(study,limits,n=>{
         check(form.isConnected,'Cancelled')
@@ -235,6 +238,7 @@ export function autoPanel(ctx,asset,plot,before,done) {
       })
       if (!form.isConnected) return
       filters=result.filters
+      outcome=filters.length?'success':'no_change'
       if (!filters.length) {
         status.textContent='No useful change'
         note.textContent=!woofer && -start.dip>limits.boost?`Dip at ${hz(start.dipHz)} · ${db(start.dip)} exceeds the boost limit.`:
@@ -257,6 +261,7 @@ export function autoPanel(ctx,asset,plot,before,done) {
     } catch(e) {
       if (form.isConnected) { alert.textContent=e.message; delete form.dataset.dirty }
     } finally {
+      track('auto_eq_finish',{dsp_result:form.isConnected?outcome:'cancelled'})
       if (form.isConnected) {
         running=false
         form.querySelector('.form-body').inert=false

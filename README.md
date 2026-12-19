@@ -8,6 +8,14 @@ modules, one to three outputs per module, three presets, manual tuning,
 the configuration and live status of a stock PIC18 FusionAmp. Stock 1.51
 also supports playback controls and two-way sync of settings and presets.
 
+Only `https://dsp-op.full.band` loads Google Analytics. It counts how often
+people open, save or download projects, import measurements, run Auto EQ
+and apply its results, or use the crossover editor. It also counts device
+connections, configuration reads, verified writes and WebHID errors.
+Events include measurement format, crossover topology, module model,
+firmware and outcome. They exclude project and file names, serial numbers,
+measurement samples, filter coefficients and error messages.
+
 ## Run the editor
 
 Serve the repository as static files. No build, package installation or

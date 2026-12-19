@@ -1,5 +1,6 @@
 import { readProject } from './project.mjs'
 import { matches } from './modules.mjs'
+import { track } from './analytics.mjs'
 import { modal, esc, btn, tool, download, notify, $ } from './ui.mjs'
 
 const prefix='dsp-op:project:'
@@ -75,6 +76,7 @@ export function projectStorage(editor,showProject,refresh) {
   const mark=(p,destination)=>{
     target=destination
     editor.saved=p
+    track('project_save',{project_storage:target.name?'browser':'file'})
     refresh()
     notify('Saved · '+(target.file?.name??target.name))
   }
@@ -113,6 +115,7 @@ export function projectStorage(editor,showProject,refresh) {
     local.oninput()
     form.querySelector('[data-act=download]').onclick=()=>{
       download(fileName(p),JSON.stringify(p),'application/json')
+      track('project_download')
       $('#dialog').close()
       notify('Copy requested. The current save location is unchanged.')
     }
@@ -129,6 +132,7 @@ export function projectStorage(editor,showProject,refresh) {
   function openProject(project,destination) {
     editor.restore(project)
     target=destination
+    track('project_open',{project_storage:target.name?'browser':'file'})
     showProject()
   }
   function load(text,destination) {

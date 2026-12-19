@@ -3,6 +3,7 @@ import { profileFor, driverFor } from './drivers.mjs'
 import { validate, validateAsset, draft, unlink, check, newBiquad } from './project.mjs'
 import { readFilters, writeFilters, parseBiquads, writeBiquads, readTextData, writeMeasurement, readWav, writeWav, hasPhase } from './exchange.mjs'
 import { field, select, modal, download, esc } from './ui.mjs'
+import { trackMeasurement } from './analytics.mjs'
 
 const banks = {filters:'REW filters · TXT',biquads:'Biquad coefficients · TXT / CSV / SOS'}
 const sosLabel='SOS (MATLAB / SciPy)'
@@ -81,6 +82,7 @@ export function exchangeDialog(action,ctx,done) {
     <div id="options"></div><div class="preview" hidden></div>`,async data=>{
     if (pending) {
       editor.commitPreview(pending.next)
+      trackMeasurement(pending.asset?.kind,data.get('file').name)
       done(pending.asset)
       return
     }

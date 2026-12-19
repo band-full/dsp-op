@@ -1,5 +1,6 @@
 // Sessions belong to this tab. Opening a project never grants access to USB.
 const claimed=new WeakSet()
+const failure=(operation,e)=>e.name==='TimeoutError'?'timeout':operation
 
 export function checkInterface(device,{filter,reportId,reportBytes,checkProduct}) {
   if (device.vendorId!==filter.vendorId || device.productId!==filter.productId)
@@ -34,7 +35,7 @@ export class HidSession {
     this.closed=false
     this.onInput=e=>this.#input(e)
     this.onDisconnect=e=>{
-      if (e.device===this.device) void this.close('USB disconnected. Reconnect to read the device again.')
+      if (e.device===this.device) void this.close('USB disconnected. Reconnect to read the device again.','disconnect')
     }
   }
 
@@ -87,7 +88,7 @@ export class HidSession {
       this.#record(operation,'failed',start)
       const message=operation==='open'?'Cannot open this device. Close other USB clients and reconnect.':
         operation==='choose'?`WebHID request failed (${e.name}). ${e.message}`:e.message
-      await this.close(message)
+      await this.close(message,failure(operation,e))
       return false
     } finally { this.busy=false }
   }
@@ -96,7 +97,7 @@ export class HidSession {
     if (this.closed || e.device!==this.device) return
     const {reportId,data}=e
     if (reportId!==this.protocol.reportId || data?.byteLength!==this.protocol.reportBytes) {
-      void this.close('Malformed HID report. Check the device and reconnect.')
+      void this.close('Malformed HID report. Check the device and reconnect.','report')
       return
     }
     const p=new Uint8Array(data.buffer,data.byteOffset,data.byteLength).slice()
@@ -109,7 +110,7 @@ export class HidSession {
     if (opcode===this.#pending?.reply && (!this.#pending.accept || this.#pending.accept(p))) this.#pending.resolve(p)
     else if (opcode===this.protocol.statusOpcode && this.state && !this.stale) {
       // Unsolicited telemetry cannot satisfy a configuration or memory read.
-      try { this.#status(p) } catch (e) { void this.close(e.message) }
+      try { this.#status(p) } catch (e) { void this.close(e.message,'status') }
     }
   }
 
@@ -181,7 +182,7 @@ export class HidSession {
     try {
       if (full) {
         if (!await this.#snapshot(banks)) return false
-        this.changed('snapshot')
+        this.changed('snapshot','read')
       } else {
         await this.#read('status')
         if (this.closed) return false
@@ -192,10 +193,11 @@ export class HidSession {
       // Only a status poll is disposable. Snapshots, preflight and write
       // verification keep their strict failure handling.
       if (!full && e.name==='TimeoutError' && !this.closed && this.device?.opened) {
+        const first=!this.stale
         this.stale=true
         this.#skipPoll=true
-        this.changed('stale')
-      } else await this.close(e.message)
+        this.changed('stale',first?'timeout':undefined)
+      } else await this.close(e.message,failure(full?'snapshot':'status',e))
       return false
     } finally { this.busy=false }
   }
@@ -208,7 +210,7 @@ export class HidSession {
       const current=await inspect?.((name,request)=>this.#exchange(name,request))
       return {board,current}
     } catch (e) {
-      await this.close(e.message)
+      await this.close(e.message,failure('preflight',e))
       throw e
     }
   }
@@ -277,12 +279,12 @@ export class HidSession {
       } else this.#status(this.lastStatus)
     } catch (e) {
       if (this.unverified) this.#record('verify','failed',start)
-      await this.close(e.message)
+      await this.close(e.message,failure('verify',e))
       throw new Error(this.error)
     }
   }
 
-  async close(error='') {
+  async close(error='',reason) {
     if (this.closed) return
     this.closed=true
     if (this.unverified) error='Write unverified. Check the device before another change. '+error
@@ -293,7 +295,7 @@ export class HidSession {
     const device=this.device
     this.hid?.removeEventListener('disconnect',this.onDisconnect)
     device?.removeEventListener('inputreport',this.onInput)
-    this.changed('close')
+    this.changed('close',reason)
     if (device) {
       try {
         // Keep the reservation until a late open has settled and the handle is closed.

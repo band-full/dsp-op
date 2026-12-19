@@ -1,6 +1,7 @@
 import { check, draft, setOutputs, validate } from './project.mjs'
 import { driverFor } from './drivers.mjs'
 import { resetMixer } from './routing.mjs'
+import { trackDevice } from './analytics.mjs'
 
 export function compareSettings(mod,state,base={},project,i=project?.modules.indexOf(mod)) {
   return driverFor(mod.profile).settings.fieldsFor(mod,state,project,i).map(row=>{
@@ -99,7 +100,10 @@ export async function transferSelection(link,project,i,base,choices,sent) {
     verify([...settings.guardKeys,...selected])
   }
   // Each writer also re-reads the affected block under the session lock.
-  if (plan.writeCount) await settings.write(link,plan,base,mod.system.serial,sent)
+  if (plan.writeCount) {
+    await settings.write(link,plan,base,mod.system.serial,sent)
+    trackDevice('config_write',link.info)
+  }
   if (plan.imports.length) verify(plan.imports)
   return plan
 }

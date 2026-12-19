@@ -1,5 +1,6 @@
 import { btn, download, esc, field, line, modal, select, tool } from './ui.mjs'
 import { driverFor } from './drivers.mjs'
+import { trackDevice } from './analytics.mjs'
 
 export const names={
   startupCdb:'Start-up volume',standby:'Standby delay',standbyMode:'Standby mode',
@@ -89,6 +90,7 @@ export function deviceSetup(link,mod,section) {
     if (!patch) return false
     await run(async()=>{
       const result=await writeSettings(link,section,patch,base,mod.system.serial)
+      trackDevice('config_write',link.info)
       const old=values(base),read=values(link.state),keys=Object.keys(patch)
       previous=Object.fromEntries(keys.map(key=>[key,old[key]]))
       const confirmed=keys.map(key=>names[key]+' · '+display(profile,key,read[key])).join('\n')
