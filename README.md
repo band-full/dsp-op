@@ -49,7 +49,10 @@ mapping. Use **Skip** for unused outputs. Copying a crossover requires the
 same layout and order. The preview lists changed sections and levels.
 Copies preserve the original coefficients and delays. The preview flags
 different filter settings that produce identical DSP words. Copying is one project
-edit. The receiving serial and measurements stay unchanged.
+edit. The receiving serial, link role and measurements stay unchanged.
+**Input, mixer & preset options** includes the selected presets' offsets
+and flags. **Power** includes both detection thresholds. **DAC** applies
+to the whole module.
 
 ### Connect a FusionAmp
 
@@ -148,6 +151,10 @@ leave OEM, choose the exact stock model in **Config → Hardware**.
   stay in **Review**.
 - Select amplifier and bridge writes individually in **Compare & sync**.
   Check the wiring and limiter settings before changing either.
+- **Routing** includes the module's Master/Slave role. **DAC** and
+  **Power & softclip** compare each option independently. Each preset
+  has its own volume offset, locks and digital output setting.
+  Changing a detector threshold also verifies the shared byte in EEPROM.
 
 Applying filters and delays writes EEPROM. The app verifies each changed
 128-byte block before writing another. Keep USB and power connected.
@@ -212,8 +219,19 @@ Saving from HFD can overwrite the original coefficients.
    **Active outputs**. This affects all presets on the selected module.
    Disabling an output removes its automatic splits and excludes it from
    the sum. Its manual EQ, levels, links and measurements stay on that output.
+   **Link role** selects Master or Slave independently of the left/right
+   audio route. The master uses separate wake and standby thresholds.
+   Lower thresholds detect quieter signals. **DAC** sets the digital filter,
+   analog current and out-of-band noise filter. Readback confirms the
+   controller's selection. **Sharp (Short Delay)** and **Slow (Short Delay)**
+   indicate that firmware 1.51 keeps Short Delay enabled even when the
+   controller stores the ordinary Sharp or Slow setting.
 2. **Input** selects the input per preset and one digital route for all
-   presets. To mix digital channels, enable OEM and
+   presets. **Volume offset** adjusts this preset's playback level in
+   0.01 dB steps. **Lock volume** and **Lock input** apply to linked
+   control commands. **ADC to digital out** selects the ADC path for an
+   analog input. Clearing it selects digital bypass.
+   To mix digital channels, enable OEM and
    StereoDSP in **Config**, then select **User mixer** in **Input**.
    Each output has two signed weights per preset. The device preview uses
    steps of 1/256. Analog inputs use the mono path.

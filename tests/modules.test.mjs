@@ -123,6 +123,21 @@ test('copying one changed section keeps the identity and links of unchanged neig
   validate(next)
 })
 
+test('copy scopes preset options, thresholds and DAC independently and retains the receiving link role',()=>{
+  const p=createProject(),[a,b]=p.modules
+  Object.assign(a.system,{dacNoise:7,dacFilter:3,detectOn:3,detectOff:1})
+  b.system.linkRole=1
+  for (const pr of p.presets) Object.assign(pr.banks[0],{volumeOffset:-2.75,lockVolume:true,adcDigitalOut:true})
+  const options={presets:[1],mapping:[1,2],power:true,routing:true}
+  const {next}=copySettings(p,0,1,options)
+  const s=next.modules[1].system
+  assert.deepEqual([s.detectOn,s.detectOff,s.dacNoise,s.linkRole],[3,1,0,1])
+  assert.deepEqual(next.presets.map(pr=>pr.banks[1].volumeOffset),[0,-2.75,0])
+  assert.ok(next.presets[1].banks[1].adcDigitalOut && next.presets[1].banks[1].lockVolume)
+  const dac=copySettings(p,0,1,{presets:[],mapping:[1,2],dac:true}).next.modules[1].system
+  assert.deepEqual([dac.dacNoise,dac.dacFilter,dac.detectOn,dac.linkRole],[7,3,0,1])
+})
+
 test('limiter copy maps the second visible output to CH3 on an extended xx1',()=>{
   const p=createProject(),[a,b]=p.modules
   b.system.native=1

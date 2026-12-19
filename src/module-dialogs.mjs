@@ -49,7 +49,7 @@ function copyDialog(p,i,pi,commit) {
     </div>
     <div class="setup-flags">
       ${tick('common','Common EQ',true)}${tick('filters','Output EQ',true)}${tick('crossover','Crossover')}
-      ${tick('levels','Gain, polarity & delay')}${tick('routing','Input & mixer')}
+      ${tick('levels','Gain, polarity & delay')}${tick('routing','Input, mixer & preset options')}
     </div>
     <h3>All presets</h3>
     <div class="setup-flags">${Object.entries(copyOptions).map(([k,label])=>tick(k,label)).join('')}</div>

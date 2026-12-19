@@ -3,7 +3,7 @@ import { assignSlots, isLR4, slots, stable, unity } from '../dsp.mjs'
 import { check, newBiquad, newFilter, unlink } from '../project.mjs'
 import { channelNumbers } from '../routing.mjs'
 import { coefficientBytes, coefficientValue, commonEQBytes, eqCRC, mixWord, samples } from './fusion.mjs'
-import { controlValues, muteChannels } from './fusion-hid.mjs'
+import { controlValues, muteChannels, toCdb } from './fusion-hid.mjs'
 
 const view=image=>new DataView(image.buffer,image.byteOffset,image.byteLength)
 const channelImage=path=>{
@@ -71,7 +71,7 @@ function sections(bank,path,remote,ch) {
 }
 
 export function presetFields(project,i,state) {
-  const mod=project.modules[i],s=mod.system,{banks,status}=state
+  const mod=project.modules[i],s=mod.system,{banks={},status}=state
   const channels=channelNumbers(mod),physical=muteChannels(state.identity)
   const current=controlValues(status),rows=[]
   const control=(group,key,label,local,format)=>{
@@ -86,12 +86,16 @@ export function presetFields(project,i,state) {
     const route=routes.length && routes.every(v=>v===routes[0])?digital.indexOf(routes[0]):undefined
     control('routing','route','Digital route · all presets',route,n=>digital[n])
     if (route===undefined) rows.at(-1).blocked='Choose one digital route for all presets in Input.'
+    if (route===3 && !banks.mix) rows.at(-1).blocked='Read the mixer before selecting User mixer.'
   }
   for (const [pi,preset] of project.presets.entries()) {
     const n=pi+1,group='p'+n,b=preset.banks[i]
     const input=b.input==='Digital'?0:fusion.controlInputs.indexOf(b.input)
     if (fusion.controlInputs[current['input'+n]]) control(group,'input'+n,'Input',input,v=>fusion.controlInputs[v])
     control(group,'eq'+n,'Common EQ enabled',!b.paths[0].bypass,onOff)
+    control(group,'offset'+n,'Volume offset',toCdb(b.volumeOffset??0),v=>(v/100).toFixed(2)+' dB')
+    for (const [key,label] of Object.entries(fusion.presetFlags))
+      control(group,key+n,label,b[key]??false,onOff)
     for (const ch of [0,...physical]) {
       const key=group+'c'+ch,image=banks[key]
       const c=ch?channels.indexOf(ch)+1:0,missing=ch && !c
@@ -161,12 +165,14 @@ export function importPreset(project,i,state,row,warnings) {
   const mod=project.modules[i],{key,remote}=row
   if (key==='route') {
     for (const preset of project.presets) preset.banks[i].source=fusion.digitalRoutes[remote]
-  } else if (key.startsWith('input')) {
-    const b=project.presets[Number(key.at(-1))-1].banks[i]
-    b.input=remote?fusion.controlInputs[remote]:'Digital'
-    if (b.source==='Analog') b.source=fusion.digitalRoutes[state.status.route]??'L + R'
-  } else if (key.startsWith('eq')) {
-    project.presets[Number(key.at(-1))-1].banks[i].paths[0].bypass=!remote
+  } else if (row.control) {
+    const b=project.presets[row.pi].banks[i],field=key.slice(0,-1)
+    if (field==='input') {
+      b.input=remote?fusion.controlInputs[remote]:'Digital'
+      if (b.source==='Analog') b.source=fusion.digitalRoutes[state.status.route]??'L + R'
+    } else if (field==='eq') b.paths[0].bypass=!remote
+    else if (field==='offset') b.volumeOffset=remote/100
+    else b[field]=remote
   } else {
     const preset=project.presets[row.pi],b=preset.banks[i]
     const c=row.ch?channelNumbers(mod).indexOf(row.ch)+1:0

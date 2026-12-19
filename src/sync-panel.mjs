@@ -4,10 +4,10 @@ import { syncPlan, transferSelection } from './sync.mjs'
 import { driverFor, profileFor } from './drivers.mjs'
 import { display, names } from './device-setup.mjs'
 
-const groups={hardware:'Hardware · EEPROM',power:'Power & softclip',profile:'Module identity · to project only',limiter:'Limiter · EEPROM',routing:'Routing'}
+const groups={hardware:'Hardware · EEPROM',power:'Power & softclip',dac:'DAC',profile:'Module identity · to project only',limiter:'Limiter · EEPROM',routing:'Routing'}
 const labels={...names,outputs:'Outputs',oem:'OEM module',native:'Module family',amp:'Amplifier',bridged:'Bridge (BTL)',
   limiter1:'CH1 limiter',limiter2:'CH2 limiter',limiter3:'CH3 limiter'}
-const inputName={startupCdb:'startup',outputs:'channels'}
+const inputName={startupCdb:'startup',outputs:'channels',route:'source'}
 function displayValue(profile,k,v) {
   if (v===undefined) return 'Unspecified'
   if (k==='outputs') return [...v].map(c=>'CH'+c).join(' + ')
@@ -37,7 +37,7 @@ export function markFields(mod,rows=[]) {
     if (!field || !row.canRead) continue
     const label=field.closest('label')
     const note=label.querySelector('.device-value')??document.createElement('small')
-    const text='USB · '+displayValue(profile,row.key,row.remote)
+    const text='USB · '+(row.format?row.format(row.remote):displayValue(profile,row.key,row.remote))
     note.className='device-value'
     if (note.textContent!==text) note.textContent=text
     if (!note.isConnected) label.append(note)

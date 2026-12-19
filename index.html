@@ -27,7 +27,7 @@
   <script>
     // Local static servers can cache imports independently across a reload.
     // Give the whole module graph one revision without a build step.
-    const revision = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) ? Date.now() : '30'
+    const revision = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) ? Date.now() : '31'
     const imports = {}
     for (const name of [
       'analytics','app','auto-eq','auto-panel','bank','crossover','device-setup','devices','drivers',

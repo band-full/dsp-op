@@ -15,6 +15,7 @@ const queries={
   identity:[6,1], status:[6,2], configuration:[6,3],
   serial:[0x65,32,0,1], product:[0x65,32,0x20,1], oem:[0x65,32,0x40,1],
   header:[0x65,32,0x80,1],
+  detector:[0x65,0x42], // PIC EEPROM A0–BF, including the detector selectors at BC.
 }
 
 function check(ok,message) {
@@ -66,11 +67,13 @@ export function parseStatus(p) {
   return {
     preset:p[2],volume:db(3),applied:db(52),mute,muted:[1,2,4].map(bit=>!!(p[6]&bit)),
     input:input(p[1]),active:input(p[50]),signal:!!(p[51]&1),route:p[11]&7,
-    detect:!!(p[9]&1),bridged:!!(p[9]&2),wakeOnLine:!!(p[9]&8),softclip:!!(p[9]&16),
+    detect:!!(p[9]&1),bridged:!!(p[9]&2),linkRole:(p[9]>>2)&1,wakeOnLine:!!(p[9]&8),softclip:!!(p[9]&16),
+    dacFilter:p[10]&7,dacSound:(p[10]>>3)&3,dacNoise:p[10]>>5,
+    detectOn:p[27]&3,detectOff:(p[27]>>2)&3,
     standbyMode:p[7],standby:p[8],
     startup:db(21)===-200?null:db(21),
     presets:[0,1,2].map(i=>({code:p[12+i]&15,input:input(p[12+i]&15),eq:!!(p[12+i]&16),
-      lockVolume:!!(p[12+i]&32),lockSource:!!(p[12+i]&128),offset:db(15+2*i)})),
+      lockVolume:!!(p[12+i]&32),adcDigitalOut:!!(p[12+i]&64),lockSource:!!(p[12+i]&128),offset:db(15+2*i)})),
     inputDb:peak(d.getUint16(46,true)),outputDb:peak(d.getUint16(48,true),mute),
     fan:p[54],temperatures:[p[55],p[56]],faults:p[57],warnings:p[58],
   }
@@ -170,11 +173,22 @@ export function deviceLimiter({identity,status,config}) {
 export const toCdb = db => Math.round(db*100)
 export const validVolume = cdb => Number.isInteger(cdb) && cdb>=fusion.volume[0]*100 && cdb<=fusion.volume[1]*100
 
+export function moduleValues(s) {
+  return Object.fromEntries(Object.keys(fusion.moduleOptions).map(key=>[key,s[key]]))
+}
+
+const presetBits={eq:16,lockVolume:32,adcDigitalOut:64,lockSource:128}
 export function controlValues(status,preset=status.preset) {
   const [ch1,ch2,ch3]=status.muted
-  return {preset:status.preset,input:status.presets[preset-1].code,route:status.route,bridged:status.bridged,
-    ...Object.fromEntries(status.presets.flatMap(({code,eq},i)=>[['input'+(i+1),code],['eq'+(i+1),eq]])),
-    volumeCdb:toCdb(status.volume),mute:status.mute,ch1,ch2,ch3,...powerValues(status)}
+  const values={preset:status.preset,input:status.presets[preset-1].code,route:status.route,bridged:status.bridged,
+    volumeCdb:toCdb(status.volume),mute:status.mute,ch1,ch2,ch3,...powerValues(status),...moduleValues(status)}
+  for (const [i,p] of status.presets.entries()) {
+    const n=i+1
+    values['input'+n]=p.code
+    values['offset'+n]=toCdb(p.offset)
+    for (const key of Object.keys(presetBits)) values[key+n]=p[key]
+  }
+  return values
 }
 
 export function powerValues(s) {
@@ -193,14 +207,20 @@ export function controlProblem({identity,status},base,patch) {
     return 'Unrecognised volume or input on the device. Cannot apply settings.'
   const mutes=['mute',...muteChannels(identity).map(n=>'ch'+n)]
   for (const [key,value] of Object.entries(patch)) {
+    const option=fusion.moduleOptions[key]
+    const fieldName=key.slice(0,-1),n=key.at(-1)
     if (key==='volumeCdb') {
       if (!validVolume(value)) return 'Enter −96 to +18 dB in steps of 0.01 dB.'
+    } else if (Object.hasOwn(fusion.moduleOptions,key)) {
+      if (!Number.isInteger(value) || !option.choices[value]) return 'Choose a supported '+option.label.toLowerCase()+'.'
     } else if (key==='input' || /^input[123]$/.test(key)) {
       if (!integer(value,0,inputs.length-1)) return 'Select a supported input.'
     } else if (key==='route') {
       if (!integer(value,0,4)) return 'Select a supported digital route.'
-    } else if (/^eq[123]$/.test(key)) {
-      if (typeof value!=='boolean') return 'Choose a Common EQ state.'
+    } else if (/^offset[123]$/.test(key)) {
+      if (!integer(value,...fusion.presetOffset.map(toCdb))) return 'Invalid preset volume offset.'
+    } else if (/^[123]$/.test(n) && Object.hasOwn(presetBits,fieldName)) {
+      if (typeof value!=='boolean') return 'Invalid preset flag.'
     } else if (key==='startupCdb') {
       if (value!==null && !validVolume(value)) return 'Choose last volume or −96 to +18 dB in 0.01 dB steps.'
     } else if (key==='standby') {
@@ -210,10 +230,11 @@ export function controlProblem({identity,status},base,patch) {
     } else if (key!=='preset' && (!(mutes.includes(key) || Object.hasOwn(optionBits,key)) || typeof value!=='boolean'))
       return 'Unsupported device control.'
     if (old[key]!==now[key]) {
-      const field=({volumeCdb:'Volume',input:'P'+preset+' input',mute:'Master mute',
+      const field=option?.label??({volumeCdb:'Volume',input:'P'+preset+' input',mute:'Master mute',
         startupCdb:'Start-up volume',standby:'Standby delay',standbyMode:'Standby mode',detect:'Signal detection',
         wakeOnLine:'Wake on line',softclip:'Softclip',route:'Digital route',bridged:'Bridge mode'})[key]??
-        (key.startsWith('ch')?key.toUpperCase()+' mute':'P'+key.at(-1)+(key.startsWith('eq')?' Common EQ':' input'))
+        (key.startsWith('ch')?key.toUpperCase()+' mute':'P'+n+' '+
+          ({input:'input',eq:'Common EQ',offset:'volume offset',...fusion.presetFlags})[fieldName])
       return field+' changed on the device. Review the current settings.'
     }
   }
@@ -236,11 +257,25 @@ function control({state,lastStatus:raw},base,patch) {
   if ('standbyMode' in patch) packet[7]=patch.standbyMode
   for (const [key,bit] of Object.entries(optionBits))
     if (key in patch) packet[9]=(packet[9]&~bit)|(patch[key]?bit:0)
+  if ('linkRole' in patch) packet[9]=(packet[9]&~4)|(patch.linkRole<<2)
+  if ('dacFilter' in patch) packet[10]=(packet[10]&~7)|patch.dacFilter
+  if ('dacSound' in patch) packet[10]=(packet[10]&~24)|(patch.dacSound<<3)
+  if ('dacNoise' in patch) packet[10]=(packet[10]&31)|(patch.dacNoise<<5)
+  // Both thresholds share one EEPROM byte. Preserve the other selector and unused bits.
+  let levels=raw[27]
+  if ('detectOn' in patch) levels=(levels&~3)|patch.detectOn
+  if ('detectOff' in patch) levels=(levels&~12)|(patch.detectOff<<2)
+  if (levels!==raw[27]) {
+    packet[23]=4
+    packet[27]=levels
+  }
   if ('route' in patch) packet[11]=patch.route
   for (let n=1;n<=fusion.presets;n++) {
     const at=11+n,input=patch['input'+n]??(n===packet[2]?patch.input:undefined)
     if (input!==undefined) packet[at]=(packet[at]&0xf0)|input
-    if ('eq'+n in patch) packet[at]=(packet[at]&~16)|(patch['eq'+n]?16:0)
+    for (const [key,bit] of Object.entries(presetBits))
+      if (key+n in patch) packet[at]=(packet[at]&~bit)|(patch[key+n]?bit:0)
+    if ('offset'+n in patch) data.setInt16(13+2*n,patch['offset'+n],true)
   }
   for (const [key,bit] of Object.entries({mute:128,ch1:1,ch2:2,ch3:4}))
     if (key in patch) packet[6]=(packet[6]&~bit)|(patch[key]?bit:0)
@@ -248,6 +283,8 @@ function control({state,lastStatus:raw},base,patch) {
   const accept=p=>settingsMatch(packet,p)
   return async (exchange,latestStatus)=>{
     await exchange('control',{packet,reply:5,accept})
+    if (packet[23]&4)
+      check(bytes(await exchange('detector'))[0x1c]===levels,'Detector thresholds differ in EEPROM.')
     // Unsolicited status can match the command. Verify a separate read and the latest report.
     const result=await exchange('status')
     check(accept(result) && accept(latestStatus()),'Device settings differ from the command.')
@@ -257,7 +294,7 @@ function control({state,lastStatus:raw},base,patch) {
 function settingsMatch(command,p) {
   if (p?.length!==fusion.usb.reportBytes || p[0]!==5) return false
   for (let i=2;i<=22;i++) if (i!==5 && command[i]!==p[i]) return false
-  return true
+  return !(command[23]&4) || command[27]===p[27]
 }
 
 // PIC 1.51 derives the count from ConfiguredAmp and ThirdChannel, independently of Module.

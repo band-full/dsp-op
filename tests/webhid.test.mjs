@@ -469,6 +469,14 @@ test('status retains signed levels, flags, peak limits and unknown raw codes',()
 class ControlBoard extends Board {
   writes=[]
   async sendReport(id,p) {
+    if (p[0]===0x65 && p[1]===0x42) {
+      assert.ok(p.slice(2).every(v=>v===0))
+      const read=new Uint8Array(64)
+      read.set([0x65,32])
+      read[2+0x1c]=this.detector
+      this.sent.push('detector')
+      return this.reply(read)
+    }
     if (p[0]!==5) return super.sendReport(id,p)
     assert.equal(id,0)
     assert.equal(p.length,64)
@@ -479,6 +487,7 @@ class ControlBoard extends Board {
   control(p) {
     this.data.status.set(p.subarray(2,5),2)
     this.data.status.set(p.subarray(6,23),6)
+    if (p[23]&4) this.detector=this.data.status[27]=p[27]
     this.reply(this.data.status)
   }
 }
@@ -846,7 +855,7 @@ class BankBoard extends SystemBoard {
     }
   }
   async sendReport(id,p) {
-    if (![0x64,0x65,0x67,8].includes(p[0]) || p[0]===0x65 && p[3]===1) return super.sendReport(id,p)
+    if (![0x64,0x65,0x67,8].includes(p[0]) || p[0]===0x65 && (p[3]===1 || p[1]===0x42)) return super.sendReport(id,p)
     const r=new Uint8Array(64),at=p[2]+256*p[3]
     if (p[0]===0x65) {
       assert.equal(p[1],32)
@@ -900,6 +909,93 @@ async function pairedBoard(t,d=new BankBoard()) {
   rows()
   return {d,link,p,rows,pending,send}
 }
+
+test('one Apply packs all three preset controls, link role, DAC and thresholds without a preset reload',async t=>{
+  const d=new BankBoard(),s=d.data.status
+  s[6]=0x82
+  s[9]=0xe9
+  s[10]=0x2a
+  s.set([0x11,0xb2,0x43],12)
+  new DataView(s.buffer).setInt16(17,-123,true)
+  s[23]=0xff
+  s[27]=0xa1
+  const {p,link,rows,pending,send}=await pairedBoard(t,d)
+  const [a,b,c]=p.presets.map(pr=>pr.banks[0]),sys=p.modules[0].system
+  assert.deepEqual([sys.linkRole,sys.dacFilter,sys.dacSound,sys.dacNoise,sys.detectOn,sys.detectOff],[0,2,1,1,1,0])
+  assert.deepEqual([b.volumeOffset,b.lockVolume,b.lockSource,b.adcDigitalOut,c.adcDigitalOut],[-1.23,true,true,false,true])
+  Object.assign(sys,{linkRole:1,dacFilter:4,dacSound:2,dacNoise:7,detectOn:2,detectOff:3})
+  Object.assign(a,{lockSource:true,volumeOffset:.11})
+  Object.assign(b,{input:'Optical',volumeOffset:1.23,lockVolume:false,adcDigitalOut:true})
+  b.paths[0].bypass=true
+  Object.assign(c,{volumeOffset:-1.24,adcDigitalOut:false})
+  assert.equal(Object.keys(pending()).length,15)
+  await send()
+  assert.deepEqual(d.operations,[])
+  assert.equal(d.writes.length,1)
+  const [q]=d.writes
+  assert.deepEqual([...q.slice(9,21)],[0xed,0xf4,2,0x91,0xc6,3,11,0,123,0,132,255])
+  assert.deepEqual([...q.slice(23,28)],[4,0,0,0,0xae])
+  assert.ok(q.slice(28).every(v=>v===0))
+  assert.deepEqual(d.sent.slice(-3),['control','detector','status'])
+  assert.deepEqual([link.state.status.volume,link.state.status.mute,link.state.status.preset],[-40,true,1])
+  assert.ok(rows().every(r=>r.kind==='equal'))
+  assert.deepEqual(pending(),{})
+})
+
+test('sync mixes directions within a preset and preserves other DAC and detector fields from fresh status',async t=>{
+  const {p,d,link,send,rows}=await pairedBoard(t)
+  const sys=p.modules[0].system,b=p.presets[2].banks[0]
+  Object.assign(sys,{dacNoise:4,detectOff:2})
+  b.lockVolume=true
+  const s=d.data.status
+  s[9]|=4
+  s[10]=0x0b
+  s[14]|=0x40
+  s[27]=0xd3
+  new DataView(s.buffer).setInt16(19,-252,true)
+  d.reply(s)
+  assert.equal(rows().find(r=>r.key==='offset3').kind,'device')
+  const {next}=await send({dacNoise:'write',detectOff:'write',lockVolume3:'write',offset3:'read',adcDigitalOut3:'read',
+    linkRole:'read',dacFilter:'read',dacSound:'read',detectOn:'read'})
+  const m=readProject(JSON.stringify(next)).modules[0].system
+  assert.deepEqual([m.linkRole,m.dacFilter,m.dacSound,m.dacNoise,m.detectOn,m.detectOff],[1,3,1,4,3,2])
+  assert.equal(next.presets[2].banks[0].volumeOffset,-2.52)
+  assert.equal(next.presets[2].banks[0].adcDigitalOut,true)
+  assert.deepEqual(next.presets.slice(0,2),p.presets.slice(0,2))
+  assert.deepEqual(next.modules[1],p.modules[1])
+  assert.deepEqual([s[10],s[14],s[27]],[0x8b,0x61,0xdb])
+  assert.ok(compareSettings(next.modules[0],link.state,{},next).every(r=>r.kind==='equal'))
+  assert.equal(await link.apply({detectOff:2}),false)
+  await link.apply({dacFilter:1,detectOn:3})
+  assert.equal(s[10],0x89)
+  assert.ok(d.writes[1].slice(23).every(v=>v===0))
+})
+
+test('preflight checks each selector, offset and flag independently and refuses reserved DAC codes',async t=>{
+  const d=new ControlBoard(),link=session(t),s=d.data.status
+  assert.ok(await link.connect(new HID(d)))
+  const before=link.state.status
+  s[10]=0x18
+  s[13]|=0x80
+  s[15]=42
+  s[27]=3
+  for (const patch of [{dacSound:1},{lockSource2:true},{offset1:10},{detectOn:1}])
+    await assert.rejects(link.apply(patch,before),/changed on the device/)
+  for (const patch of [{dacSound:3},{dacFilter:5},{dacNoise:8},{linkRole:2},{detectOff:4},{offset3:32768}])
+    await assert.rejects(link.apply(patch))
+  assert.equal(d.writes.length,0)
+  await link.apply({dacFilter:4,detectOff:1},before)
+  assert.deepEqual([s[10],s[13],s[15],s[27]],[0x1c,0x81,42,7])
+})
+
+test('a detector RAM echo cannot hide an EEPROM mismatch',async t=>{
+  const d=new ControlBoard(),link=session(t)
+  assert.ok(await link.connect(new HID(d)))
+  d.control=p=>{ ControlBoard.prototype.control.call(d,p); d.detector=0 }
+  await assert.rejects(link.apply({detectOn:2}),/Write unverified.*EEPROM/)
+  assert.equal(d.writes.length,1)
+  assert.ok(link.closed)
+})
 
 test('Common EQ verifies both halves, refuses stale data and leaves an inactive preset inactive',async t=>{
   const {p,link,d,pending,send}=await pairedBoard(t)

@@ -54,18 +54,23 @@ const identical=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 const titles={startup:'Start-up volume',last:'Use last volume',standby:'Standby delay',standbyMode:'Standby mode',
   detect:'Signal detection',wakeOnLine:'Wake on line'}
 function describeSetting(key,a,b,profile) {
+  const option=profile.moduleOptions[key]
   const display=v=>{
     if (v===undefined) return 'Unspecified'
+    if (option) return option.choices[v]
     if (typeof v==='boolean') return v?'On':'Off'
     if (key==='standbyMode') return profile.standbyModes[v]
     return v+({startup:' dB',standby:' min'}[key]??'')
   }
-  return titles[key]+' · '+display(a)+' → '+display(b)
+  return (option?.label??titles[key])+' · '+display(a)+' → '+display(b)
 }
 
-function copySystem(a,b,channels,{power,limiters},changes) {
+function copySystem(a,b,channels,{power,limiters,dac},changes) {
   const sys=b.system,profile=profileFor(b)
-  if (power) for (const k of ['startup','standby','detect','last','standbyMode','wakeOnLine']) {
+  const keys=power?['startup','standby','detect','last','standbyMode','wakeOnLine']:[]
+  for (const [k,{group}] of Object.entries(profile.moduleOptions))
+    if (power && group==='power' || dac && group==='dac') keys.push(k)
+  for (const k of keys) {
     if (a.system[k]!==undefined && sys[k]!==a.system[k]) {
       changes.push(describeSetting(k,sys[k],a.system[k],profile))
       sys[k]=a.system[k]
@@ -84,12 +89,18 @@ function copySystem(a,b,channels,{power,limiters},changes) {
   }
 }
 
-function copyRouting(src,dst,channels,note) {
+function copyRouting(src,dst,channels,note,profile) {
   const mix=structuredClone(dst.mix)
   for (const [i,c] of channels) mix[c-1]=[...src.mix[i-1]]
   if (src.input!==dst.input || !identical(dst.mix,mix)) {
     Object.assign(dst,{input:src.input,mix})
     note(src.input+' · '+dst.source)
+  }
+  for (const [key,initial] of Object.entries(profile.presetDefaults)) {
+    const value=src[key]??initial
+    if (value===(dst[key]??initial)) continue
+    dst[key]=value
+    note(key==='volumeOffset'?'Volume offset · '+value+' dB':profile.presetFlags[key]+' · '+(value?'On':'Off'))
   }
 }
 
@@ -129,7 +140,7 @@ export function copySettings(p,from,to,options) {
   for (const pi of presets) {
     const preset=next.presets[pi],src=preset.banks[from],dst=preset.banks[to]
     const note=label=>changes.push(`P${pi+1} · ${label}`)
-    if (routing) copyRouting(src,dst,channels,note)
+    if (routing) copyRouting(src,dst,channels,note,profile)
     if (common && !!src.paths[0].bypass!==!!dst.paths[0].bypass) {
       dst.paths[0].bypass=!!src.paths[0].bypass
       note('Common EQ '+(dst.paths[0].bypass?'bypassed':'enabled'))

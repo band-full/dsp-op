@@ -1,4 +1,5 @@
 const digitalRoutes=['Left','Right','L + R','User mixer','Mono']
+const thresholds=['0 · Lowest','1 · Low','2 · High','3 · Highest']
 const amplifiers = [
   ['Unknown'], ['NC122MP',1.083,.4629], ['NC252MP',1.07,.7559],
   ['NC250MP',1.075,.6094], ['NC500MP',1.075,.8783], ['NC502MP',1.075,1],
@@ -7,11 +8,22 @@ const amplifiers = [
 
 // Stock FusionAmp 1.51. Paths use visible output numbers, limiter banks use physical channels.
 export default Object.freeze({
-  id:'fusionamp-1.51', name:'FusionAmp 1.51', controller:'PIC18', chip:'ADAU1450',
+  id:'fusionamp-1.51', name:'FusionAmp 1.51', controller:'PIC18', chip:'ADAU1450', dac:'AK4454',
   usb:{id:'fusionamp-pic18',name:'FusionAmp',filter:{vendorId:0x04d8,productId:0xff89,usagePage:0xff00,usage:1},reportId:0,reportBytes:64},
   oemCode:1, models:['Unknown','OEM','FA122','FA123','FA251','FA252','FA253','FA501','FA502','FA503'],
   singleOutputAmps:[3,4], dualOutputModels:[2,5,8],
   controlInputs:['Auto','XLR','RCA','SUB','S/PDIF','AES','Optical','Bluetooth'],
+  presetOffset:[-327.68,327.67],
+  presetFlags:{lockVolume:'Lock volume',lockSource:'Lock input',adcDigitalOut:'ADC to digital out'},
+  moduleOptions:{
+    linkRole:{group:'routing',label:'Link role',choices:['Master','Slave']},
+    detectOn:{group:'power',label:'Wake threshold',choices:thresholds},
+    detectOff:{group:'power',label:'Standby threshold',choices:thresholds},
+    dacFilter:{group:'dac',label:'Digital filter',
+      choices:['Short Delay Sharp','Short Delay Slow','Sharp (Short Delay)','Slow (Short Delay)','Super Slow']},
+    dacSound:{group:'dac',label:'Sound control',choices:['Normal current','Max. current','Min. current']},
+    dacNoise:{group:'dac',label:'Noise filter',choices:['Mode 0','Mode 1','Mode 2','Mode 3','Mode 4','Mode 5','Mode 6','Mode 7']},
+  },
   faults:['Temperature sensor','Overtemperature','Auxiliary voltage','DC error','Power failure','I²C bus','I²C device 0x71'],
   warnings:['Temperature','Analog clip','Digital clip'],
   meterReference:4096,
@@ -36,8 +48,10 @@ export default Object.freeze({
   systemDefaults:{
     oem:false, stereo:false, startup:-40, last:false, standby:20,
     detect:true, softclip:true, standbyMode:0, wakeOnLine:false, amp:0, bridged:false,
+    linkRole:0, detectOn:0, detectOff:0, dacFilter:0, dacSound:0, dacNoise:0,
   },
-  copyOptions:{limiters:'Limiter & softclip',power:'Power'},
+  presetDefaults:{volumeOffset:0,lockVolume:false,lockSource:false,adcDigitalOut:false},
+  copyOptions:{limiters:'Limiter & softclip',power:'Power',dac:'DAC'},
   hardwareKeys:['outputs','oem','stereo','fanEnabled'],
   powerKeys:['startupCdb','standby','standbyMode','detect','wakeOnLine','softclip'],
   limiter:{

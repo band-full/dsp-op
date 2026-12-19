@@ -127,8 +127,10 @@ cancelled sessions cannot lead to a settings write.
 The [monitor](src/monitor.mjs) controls volume and mutes directly.
 Only preset and input changes are staged. A fresh identity,
 configuration, package, serial and status check precedes the single
-`05` command. Only bytes 2–4 and 6–22 carry settings. A matching status
-and a separate `06 02` read must both agree. Unsolicited status uses the
+`05` command. Bytes 2–4 and 6–22 carry ordinary controls. Changing a
+detector threshold sets only bit 2 of byte 23 and sends both selectors in
+byte 27. Read back the PIC EEPROM byte at `BC` with `65 42`. A matching
+status and a separate `06 02` read must both agree. Unsolicited status uses the
 same opcode without a transaction ID. Verification covers the requested
 settings in RAM. The monitor reports actual input and applied level.
 

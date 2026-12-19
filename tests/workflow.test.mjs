@@ -25,15 +25,22 @@ test('the selected module supplies its Config and Input rules across presets',()
   const ctx={p,mod,profile,bank:bank(p),mi:0,pi:0}
   const input=inputPanel(ctx)
   assert.match(input.body,/User mixer/)
-  input.apply(p,new URLSearchParams({input:'Digital',source:'User mixer',l0:'.1',r0:'.9',l1:'0',r1:'1'}))
+  input.apply(p,new URLSearchParams({input1:'Digital',offset1:'-1.23',lockVolume1:'on',adcDigitalOut1:'on',
+    source:'User mixer',l0:'.1',r0:'.9',l1:'0',r1:'1'}))
   assert.equal(routeGain(mod,bank(p),1,'left',false),.1)
   assert.equal(routeGain(mod,bank(p),1,'left'),25/256)
   p.presets[1].banks[0].source='User mixer'
   const next=structuredClone(p)
   system(ctx).apply(next,new URLSearchParams({
     native:'1',channels:'2',module:mod.name,serial:'',startup:'-40',standby:'20',detect:'on',
+    linkRole:'1',detectOn:'0',detectOff:'2',dacFilter:'4',dacSound:'1',dacNoise:'7',
   }))
   const saved=readProject(JSON.stringify(next))
+  const {volumeOffset,lockVolume,lockSource,adcDigitalOut}=bank(saved)
+  assert.deepEqual([volumeOffset,lockVolume,lockSource,adcDigitalOut],[-1.23,true,false,true])
+  assert.equal(saved.presets[1].banks[0].volumeOffset,0)
+  const s=saved.modules[0].system
+  assert.deepEqual([s.linkRole,s.detectOn,s.detectOff,s.dacFilter,s.dacSound,s.dacNoise],[1,0,2,4,1,7])
   assert.deepEqual(saved.presets.slice(0,2).map(pr=>pr.banks[0].source),['L + R','L + R'])
   assert.deepEqual(bank(saved).mix[0],[.1,.9])
   assert.equal(bank(p).source,'User mixer')

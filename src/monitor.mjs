@@ -272,9 +272,10 @@ function board(state,mod,preset) {
 function deviceOptions(s,profile) {
   return s.presets.map((p,i)=>{
     const locks=[p.lockVolume?'volume':'',p.lockSource?'input':''].filter(Boolean)
-    return row('Preset '+(i+1),p.input+' · EQ '+yes(p.eq)+' · '+db(p.offset)+
+    return row('Preset '+(i+1),p.input+' · EQ '+yes(p.eq)+' · '+db(p.offset)+(p.adcDigitalOut?' · ADC out':'')+
       (locks.length?' · UART lock · '+locks.join(', '):''))
   }).join('')+
+    Object.entries(profile.moduleOptions).map(([key,{label,choices}])=>row(label,choices[s[key]]??'Reserved ('+s[key]+')')).join('')+
     row('Bridge · softclip',yes(s.bridged)+' · '+yes(s.softclip))+
     row('Start-up volume',s.startup==null?'Last volume':db(s.startup))+
     row('Detection · standby',yes(s.detect)+' · '+s.standby+' min')+

@@ -23,7 +23,7 @@ export function systemSettings(profile,count) {
 
 export function initialRouting(profile,index,count) {
   const source=count===1 || index>1?'L + R':profile.sources[index]
-  return {input:profile.inputs[0],source,mix:profile.outputs.map(()=>stereoPair(source))}
+  return {input:profile.inputs[0],source,...profile.presetDefaults,mix:profile.outputs.map(()=>stereoPair(source))}
 }
 
 const within=(n,l,h)=>Number.isFinite(n) && n>=l && n<=h
@@ -42,10 +42,17 @@ export function validateSystem(module,profile) {
   if (!within(s.startup,...profile.volume) ||
     !Number.isInteger(s.standby) || s.standby<profile.standby[0] || s.standby>profile.standby[1])
     throw new Error(`Start-up volume must be within ${profile.volume.join(' to ')} dB and standby within ${profile.standby.join('–')} minutes.`)
+  for (const [key,{label,choices}] of Object.entries(profile.moduleOptions))
+    if (s[key]!==undefined && (!Number.isInteger(s[key]) || !choices[s[key]]))
+      throw new Error('Check the '+label.toLowerCase()+'.')
   if (!driverFor(profile.id).dsp.validLimiter(s)) throw new Error('Limiter settings require a supported amplifier, load and valid coefficients.')
 }
 
 export function validateRouting(module,bank,profile) {
+  if (bank.volumeOffset!==undefined && !within(bank.volumeOffset,...profile.presetOffset))
+    throw new Error('Preset volume offset is out of range.')
+  for (const key of Object.keys(profile.presetFlags))
+    if (bank[key]!==undefined && typeof bank[key]!=='boolean') throw new Error('Invalid preset flag.')
   if (!profile.inputs.includes(bank.input) || !profile.sources.includes(bank.source) ||
     (bank.source==='Analog' && !profile.analogInputs.includes(bank.input)) ||
     (bank.source==='User mixer' && !mixerEnabled(profile,module.system)))
